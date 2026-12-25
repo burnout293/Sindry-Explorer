@@ -20,6 +20,8 @@ sealed interface Page {
     data object Settings : Page
     data object Trash : Page
     data object Net : Page
+    data object Access : Page
+    data object Give : Page
 
     /** A file shown by the app itself. [folder] is where to look for the next picture or song. */
     data class View(val place: Place, val entry: Entry) : Page

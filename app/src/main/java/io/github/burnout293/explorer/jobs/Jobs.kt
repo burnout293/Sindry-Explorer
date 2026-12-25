@@ -28,6 +28,9 @@ class Job(val id: Int, val title: String) {
         private set
     private var shown = 0L
 
+    /** Null while it runs. */
+    @Volatile var outcome: Outcome? = null
+
     fun cancel() {
         cancelled = true
     }
@@ -78,6 +81,7 @@ class Jobs(private val context: Context, private val scope: CoroutineScope) {
                     }
                 }
             }
+            job.outcome = outcome
             _running.update { it - job }
             changed()
             then(outcome)

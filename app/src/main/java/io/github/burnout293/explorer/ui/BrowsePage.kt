@@ -374,6 +374,12 @@ private fun SelectionSheet() {
             if (!fixed) Line(R.drawable.g_scissors, "Déplacer vers l’autre volet", actions.title(other)) { shell.closeSheet(); pane.selection.clear(); actions.send(Clip(place.drive, paths, true), other) }
         }
         Line(R.drawable.g_share_2, "Partager", "Avec une autre appli") { shell.closeSheet(); actions.share(place, paths) }
+        Line(R.drawable.g_qr_code, "Vers un téléphone", "Par QR code") {
+            shell.closeSheet()
+            pane.selection.clear()
+            actions.activity.askNotifications()
+            actions.quietly({ actions.app.web.run { offer(gifts(place, paths)) } }) { shell.go(Page.Give) }
+        }
         if (!fixed) Line(R.drawable.g_file_archive, "Compresser en zip") { actions.compress(place, paths) }
         if (one != null && !one.dir) Line(R.drawable.g_external_link, "Ouvrir avec") { shell.closeSheet(); actions.openWith(Place(place.drive, paths[0]), one) }
         if (one != null && one.dir) {

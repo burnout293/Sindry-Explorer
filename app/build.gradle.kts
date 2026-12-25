@@ -98,6 +98,7 @@ dependencies {
     implementation(libs.jsch)
     implementation(libs.commons.net)
     implementation(libs.okhttp)
+    implementation(libs.zxing)
     runtimeOnly(libs.slf4j.nop)
     implementation(libs.media3.exoplayer)
 

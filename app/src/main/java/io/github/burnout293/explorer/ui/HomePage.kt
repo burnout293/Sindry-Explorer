@@ -64,6 +64,7 @@ fun HomePage() {
     val shell = actions.shell
     val config = LocalConfig.current
     val version by actions.app.jobs.version.collectAsState()
+    val web by actions.app.web.state.collectAsState()
     val drives by actions.app.storage.drives.collectAsState()
     val phone = drives.firstOrNull { it.id == Storage.PHONE }
     val known = buildList {
@@ -93,7 +94,7 @@ fun HomePage() {
         drives.filter { it.id != Storage.PHONE }.forEach { d ->
             add(Door(R.drawable.g_usb, d.name, facts.spaces[d.id]?.let { "${Texts.size(it.free)} libres sur ${Texts.size(it.total)}" }) { shell.open(Place(d.id)) })
         }
-        addAll(moreDoors(actions))
+        addAll(moreDoors(actions, web))
         add(Door(R.drawable.g_trash_2, "Corbeille", if (facts.binned == 0) "Vide" else Texts.items(facts.binned)) { shell.go(Page.Trash) })
     }
 
@@ -193,8 +194,10 @@ private fun recent(context: Context, phone: LocalDrive): List<Pair<Place, Entry>
 }
 
 /** The doors to the other pages of the app. */
-private fun moreDoors(actions: Actions): List<Door> = actions.app.store.config.value.let { config ->
+private fun moreDoors(actions: Actions, web: io.github.burnout293.explorer.web.WebState): List<Door> = actions.app.store.config.value.let { config ->
     listOfNotNull(
+        Door(R.drawable.g_monitor_smartphone, "Accès PC", if (web.full) "Allumé" else "Éteint") { actions.shell.go(Page.Access) },
+        Door(R.drawable.g_qr_code, "Vers un téléphone", if (web.gifts != null) "Allumé" else "Par QR code, sans rien installer") { actions.shell.go(Page.Give) },
         Door(R.drawable.g_network, "Réseau", if (config.servers.isEmpty()) "PC, NAS, box, serveurs" else config.servers.joinToString(", ") { it.name }) { actions.shell.go(Page.Net) },
         if (config.root) Door(R.drawable.g_terminal, "Système", if (config.rootWrite) "Root, lecture et écriture" else "Root, lecture seule") { actions.shell.open(Place(Drives.ROOT)) } else null,
     )
