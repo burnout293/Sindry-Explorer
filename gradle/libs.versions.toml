@@ -10,6 +10,7 @@ serialization = "1.11.0"
 junit = "4.13.2"
 compress = "1.28.0"
 xz = "1.13"
+media3 = "1.11.2"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
@@ -23,6 +24,7 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "compress" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
+media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

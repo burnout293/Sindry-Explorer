@@ -1,0 +1,47 @@
+package io.github.burnout293.explorer
+
+import android.app.Application
+import io.github.burnout293.explorer.data.ConfigStore
+import io.github.burnout293.explorer.files.Bin
+import io.github.burnout293.explorer.jobs.Jobs
+import io.github.burnout293.explorer.system.Drives
+import io.github.burnout293.explorer.system.Storage
+import io.github.burnout293.explorer.system.Wallpaper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class ExplorerApp : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val store by lazy { ConfigStore(this, scope) }
+    val storage by lazy { Storage(this) }
+    val drives by lazy { Drives(storage) }
+    val jobs by lazy { Jobs(this, scope) }
+    val wallpaper by lazy { Wallpaper(this, scope) }
+
+    /** Erases what has waited long enough in the bins. */
+    fun expireBins() {
+        if (storage.allowed()) scope.launch(Dispatchers.IO) {
+            storage.drives.value.filter { it.hasBin }.forEach { runCatching { Bin(it).expire(store.config.value.binDays) } }
+        }
+    }
+}
+
+/** A copy of a distant file, kept in the cache while it does not change there. */
+fun ExplorerApp.cached(
+    drive: io.github.burnout293.explorer.files.Drive, path: String, entry: io.github.burnout293.explorer.files.Entry,
+    cancelled: () -> Boolean, onProgress: (io.github.burnout293.explorer.files.Progress) -> Unit,
+): java.io.File {
+    val key = Integer.toHexString("${drive.id}/$path/${entry.size}/${entry.time}".hashCode())
+    val root = java.io.File(cacheDir, "ouverts")
+    val dir = java.io.File(root, key).apply { mkdirs() }
+    val file = java.io.File(dir, entry.name)
+    if (file.exists()) return file
+    // Keeps the cache from growing for ever.
+    root.listFiles()?.filter { it != dir }?.sortedByDescending { it.lastModified() }?.drop(20)?.forEach { it.deleteRecursively() }
+    val here = io.github.burnout293.explorer.files.LocalDrive("cache", "Cache", dir, hasBin = false)
+    val report = io.github.burnout293.explorer.files.Transfer(drive, listOf(path), here, "", false, null, cancelled, onProgress).run()
+    report.failed.firstOrNull()?.let { throw io.github.burnout293.explorer.files.FilesException(it.second) }
+    return file
+}

@@ -91,6 +91,7 @@ dependencies {
 
     implementation(libs.commons.compress)
     implementation(libs.xz)
+    implementation(libs.media3.exoplayer)
 
     testImplementation(libs.junit)
 }

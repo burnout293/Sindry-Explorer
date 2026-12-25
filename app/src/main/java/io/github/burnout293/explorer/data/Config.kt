@@ -1,0 +1,26 @@
+package io.github.burnout293.explorer.data
+
+import io.github.burnout293.explorer.files.SortBy
+import kotlinx.serialization.Serializable
+
+enum class LookStyle(val label: String) { GLASS("Verre flouté"), INK("Encre"), WALLPAPER("Couleurs du fond") }
+enum class HomeStyle(val label: String) { LIST("Liste"), TILES("Tuiles") }
+enum class ViewAs(val label: String) { LIST("Liste"), GRID("Grille"), COLUMNS("Colonnes") }
+
+/** A place in a drive. */
+@Serializable
+data class Place(val drive: String, val path: String = "")
+
+@Serializable
+data class Config(
+    val style: LookStyle = LookStyle.GLASS,
+    val home: HomeStyle = HomeStyle.LIST,
+    val view: ViewAs = ViewAs.LIST,
+    val sort: SortBy = SortBy.NAME,
+    val down: Boolean = false,
+    val hidden: Boolean = false,
+    /** 0: the bin is only emptied by hand. */
+    val binDays: Int = 30,
+    val lock: Boolean = false,
+    val favourites: List<Place> = emptyList(),
+)
