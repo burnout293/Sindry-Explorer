@@ -11,6 +11,8 @@ junit = "4.13.2"
 compress = "1.28.0"
 xz = "1.13"
 media3 = "1.11.2"
+junrar = "8.1.2"
+zip4j = "2.12.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
@@ -25,6 +27,8 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "compress" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
+junrar = { module = "com.github.junrar:junrar", version.ref = "junrar" }
+zip4j = { module = "net.lingala.zip4j:zip4j", version.ref = "zip4j" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

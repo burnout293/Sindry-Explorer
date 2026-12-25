@@ -59,6 +59,7 @@ fun ViewPage(page: Page.View) {
     when (Kind.of(page.entry)) {
         Kind.IMAGE, Kind.VIDEO, Kind.AUDIO -> Series(page)
         Kind.TEXT -> TextView(page.place, page.entry)
+        Kind.FLASH -> FlashView(page.place, page.entry)
         Kind.PDF -> ViewFrame(page.place, page.entry) { WithFile(page.place, page.entry) { PdfView(it) } }
         else -> ViewFrame(page.place, page.entry) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

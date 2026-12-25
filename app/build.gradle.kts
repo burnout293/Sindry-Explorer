@@ -91,7 +91,12 @@ dependencies {
 
     implementation(libs.commons.compress)
     implementation(libs.xz)
+    implementation(libs.junrar)
+    implementation(libs.zip4j)
     implementation(libs.media3.exoplayer)
 
     testImplementation(libs.junit)
 }
+
+// The tests handle names with accents, whatever the language of the machine.
+tasks.withType<Test>().configureEach { environment("LC_ALL", "C.UTF-8") }

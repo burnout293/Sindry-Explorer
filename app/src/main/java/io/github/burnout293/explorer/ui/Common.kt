@@ -132,7 +132,7 @@ fun Tile(content: @Composable () -> Unit) =
 @Composable
 fun Field(
     value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, @DrawableRes glyph: Int? = null,
-    options: KeyboardOptions = KeyboardOptions.Default, actions: KeyboardActions = KeyboardActions.Default, trailing: @Composable () -> Unit = {},
+    options: KeyboardOptions = KeyboardOptions.Default, actions: KeyboardActions = KeyboardActions.Default, hidden: Boolean = false, trailing: @Composable () -> Unit = {},
 ) {
     val look = LocalLook.current
     Row(
@@ -144,7 +144,7 @@ fun Field(
             if (value.isEmpty()) Text(hint, style = Type.body, color = look.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
                 value, onChange, modifier.fillMaxWidth(), textStyle = Type.body, singleLine = true, cursorBrush = SolidColor(look.accent),
-                keyboardOptions = options, keyboardActions = actions,
+                keyboardOptions = options, keyboardActions = actions, visualTransformation = if (hidden) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             )
         }
         trailing()

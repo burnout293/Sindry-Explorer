@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import io.github.burnout293.explorer.R
 import io.github.burnout293.explorer.data.Place
 import io.github.burnout293.explorer.data.ViewAs
+import io.github.burnout293.explorer.files.ArchiveDrive
 import io.github.burnout293.explorer.files.Entry
 import io.github.burnout293.explorer.files.FilesException
 import io.github.burnout293.explorer.files.Kind
@@ -306,6 +307,11 @@ private fun ActionBar() {
             }
             add(Act(R.drawable.g_ellipsis_vertical, "Plus") { shell.sheet { SelectionSheet() } })
         }
+        actions.app.drives[pane.place.drive] is ArchiveDrive -> listOf(
+            Act(R.drawable.g_folder_open, "Extraire ici", actions::extractHere),
+            Act(R.drawable.g_folder_plus, "Extraire ailleurs", actions::extractElsewhere),
+            Act(R.drawable.g_table_2, "Affichage") { shell.sheet { DisplaySheet() } },
+        )
         clip != null -> buildList {
             if (!fixed) add(Act(R.drawable.g_clipboard_paste, "Coller ici (${clip.paths.size})", actions::paste))
             if (!fixed) add(Act(R.drawable.g_folder_plus, "Nouveau", actions::newFolder))
@@ -363,6 +369,7 @@ private fun SelectionSheet() {
             if (!fixed) Line(R.drawable.g_scissors, "Déplacer vers l’autre volet", actions.title(other)) { shell.closeSheet(); pane.selection.clear(); actions.send(Clip(place.drive, paths, true), other) }
         }
         Line(R.drawable.g_share_2, "Partager", "Avec une autre appli") { shell.closeSheet(); actions.share(place, paths) }
+        if (!fixed) Line(R.drawable.g_file_archive, "Compresser en zip") { actions.compress(place, paths) }
         if (one != null && !one.dir) Line(R.drawable.g_external_link, "Ouvrir avec") { shell.closeSheet(); actions.openWith(Place(place.drive, paths[0]), one) }
         if (one != null && one.dir) {
             val folder = Place(place.drive, paths[0])

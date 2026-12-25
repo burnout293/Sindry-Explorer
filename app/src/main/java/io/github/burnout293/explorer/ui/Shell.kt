@@ -45,6 +45,9 @@ class Pane(first: Place) {
     fun list(place: Place) = lists.getOrPut(place) { LazyListState() }
     fun grid(place: Place) = grids.getOrPut(place) { LazyGridState() }
 
+    /** Where to come back when the top of an archive is left. */
+    val ways = HashMap<String, Place>()
+
     fun show(index: Int) {
         tab = index
         selection.clear()
@@ -111,6 +114,12 @@ class Shell {
         if (page != Page.Browse) pages += Page.Browse
     }
 
+    /** Goes into an archive, from where it is. */
+    fun enter(drive: String) {
+        if (page == Page.Browse) pane.ways[drive] = pane.place
+        open(Place(drive))
+    }
+
     fun toggleDouble() {
         if (!double && panes.size == 1) panes += Pane(Place(Storage.PHONE))
         double = !double
@@ -134,6 +143,7 @@ class Shell {
             stay?.invoke() == true -> Unit
             page == Page.Browse && pane.selection.isNotEmpty() -> pane.selection.clear()
             page == Page.Browse && pane.place.path.isNotEmpty() -> pane.place = pane.place.copy(path = Paths.parent(pane.place.path))
+            page == Page.Browse && pane.ways[pane.place.drive] != null -> pane.place = pane.ways.remove(pane.place.drive)!!
             pages.size > 1 -> pages.removeAt(pages.lastIndex)
             else -> return false
         }

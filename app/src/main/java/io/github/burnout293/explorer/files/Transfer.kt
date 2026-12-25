@@ -121,9 +121,11 @@ class Transfer(
         if (!entry.dir) return file(path, entry, target)
         // Following a link to a folder could turn in circles; copying what it points to would surprise.
         if (entry.link) throw FilesException(Trouble.UNSUPPORTED)
+        // Listed before the copy is made: seen through another drive, it could be inside its own source.
+        val children = from.list(path)
         val there = to.stat(target)
         if (there == null) to.makeDir(target) else if (!there.dir) throw FilesException(Trouble.EXISTS)
-        for (child in from.list(path)) {
+        for (child in children) {
             val source = Paths.join(path, child.name)
             try {
                 tree(source, child, Paths.join(target, child.name))

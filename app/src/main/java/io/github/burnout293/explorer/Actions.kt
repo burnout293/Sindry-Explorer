@@ -4,9 +4,11 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.github.burnout293.explorer.data.Place
+import io.github.burnout293.explorer.files.ArchiveDrive
 import io.github.burnout293.explorer.files.Bin
 import io.github.burnout293.explorer.files.Clash
 import io.github.burnout293.explorer.files.Drive
@@ -14,6 +16,7 @@ import io.github.burnout293.explorer.files.Entry
 import io.github.burnout293.explorer.files.FilesException
 import io.github.burnout293.explorer.files.Kind
 import io.github.burnout293.explorer.files.LocalDrive
+import io.github.burnout293.explorer.files.LockedException
 import io.github.burnout293.explorer.files.Paths
 import io.github.burnout293.explorer.files.Report
 import io.github.burnout293.explorer.files.Texts
@@ -22,12 +25,15 @@ import io.github.burnout293.explorer.files.Trouble
 import io.github.burnout293.explorer.files.deleteTree
 import io.github.burnout293.explorer.files.trouble
 import io.github.burnout293.explorer.files.walk
+import io.github.burnout293.explorer.files.zip
 import io.github.burnout293.explorer.jobs.Outcome
+import io.github.burnout293.explorer.system.Storage
 import io.github.burnout293.explorer.ui.ClashSheet
 import io.github.burnout293.explorer.ui.Clip
 import io.github.burnout293.explorer.ui.ConfirmSheet
 import io.github.burnout293.explorer.ui.NameSheet
 import io.github.burnout293.explorer.ui.Page
+import io.github.burnout293.explorer.ui.PasswordSheet
 import io.github.burnout293.explorer.ui.Shell
 import io.github.burnout293.explorer.view.InstallSheet
 import java.io.File
@@ -204,8 +210,86 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
         when (Kind.of(entry)) {
             Kind.FOLDER -> shell.open(place)
             Kind.IMAGE, Kind.VIDEO, Kind.AUDIO, Kind.PDF, Kind.TEXT -> shell.go(Page.View(place, entry))
+            Kind.FLASH -> shell.go(Page.View(place, entry))
+            Kind.ARCHIVE -> openArchive(place, entry)
             Kind.APP -> withFile(place, entry) { file -> shell.sheet { InstallSheet(file) } }
             else -> openWith(place, entry)
+        }
+    }
+
+    private fun openArchive(place: Place, entry: Entry): Unit = withFile(place, entry) { file -> unlock(file, null) {} }
+
+    private fun unlock(file: File, password: String?, wrong: (String) -> Unit) {
+        var made: ArchiveDrive? = null
+        var locked: LockedException? = null
+        var why: String? = null
+        app.jobs.start("Ouverture de ${file.name}", { outcome ->
+            val archive = made
+            val lock = locked
+            when {
+                outcome is Outcome.Cancelled -> Unit
+                archive != null -> {
+                    app.drives.add(archive)
+                    shell.enter(archive.id)
+                }
+                lock != null && lock.wrong -> wrong("Ce n’est pas le bon mot de passe")
+                lock != null -> shell.sheet { PasswordSheet(file.name) { word, again -> unlock(file, word, again) } }
+                else -> shell.say(why ?: "Cette archive ne s’ouvre pas")
+            }
+        }) { job ->
+            try {
+                made = ArchiveDrive.open(file, File(app.cacheDir, "archives/${Integer.toHexString(file.path.hashCode())}"), password, job::cancelled)
+            } catch (e: LockedException) {
+                locked = e
+            } catch (e: IOException) {
+                why = e.message
+            }
+            Report(1, 0, emptyList())
+        }
+    }
+
+    /** Extracts a whole archive into a new folder, beside it when it can be. */
+    fun extractHere() {
+        val archive = app.drives[shell.pane.place.drive] as? ArchiveDrive ?: return
+        val to = shell.pane.ways[archive.id]?.takeIf { app.drives[it.drive]?.readOnly == false } ?: Place(Storage.PHONE, Environment.DIRECTORY_DOWNLOADS)
+        val target = app.drives[to.drive] ?: return
+        var made = ""
+        app.jobs.start("Extraction de ${archive.name}", { outcome ->
+            tell(outcome, "extrait")
+            if (made.isNotEmpty()) shell.open(Place(to.drive, Paths.join(to.path, made)))
+        }) { job ->
+            val stem = archive.name.substringBeforeLast('.').removeSuffix(".tar").ifEmpty { "Archive" }
+            val taken = target.list(to.path).mapTo(HashSet()) { it.name.lowercase() }
+            val name = if (stem.lowercase() in taken) Paths.free(stem, true) { it.lowercase() in taken } else stem
+            val dir = Paths.join(to.path, name)
+            target.makeDir(dir)
+            made = name
+            Transfer(archive, archive.list("").map { it.name }, target, dir, false, null, job::cancelled, job::show).run()
+                .also { (target as? LocalDrive)?.let { d -> app.storage.announce(listOf(d.file(dir))) } }
+        }
+    }
+
+    /** The user goes and chooses where, then pastes. */
+    fun extractElsewhere() = quietly({ (app.drives[shell.pane.place.drive] ?: throw FilesException(Trouble.OFFLINE)).list("").map { it.name } }) { names ->
+        shell.clip = Clip(shell.pane.place.drive, names, false)
+        shell.home()
+        shell.say("Va dans le dossier d’arrivée, puis Coller")
+    }
+
+    fun compress(place: Place, paths: List<String>) {
+        val stem = if (paths.size == 1) Paths.name(paths[0]).let { it.substringBeforeLast('.').ifEmpty { it } } else Paths.name(place.path).ifEmpty { "Archive" }
+        shell.sheet {
+            NameSheet("Nouvelle archive zip", "$stem.zip") { typed, wrong ->
+                val name = if (typed.lowercase().endsWith(".zip")) typed else "$typed.zip"
+                quietly({ drive(place.drive).stat(Paths.join(place.path, name)) != null }) { taken ->
+                    if (taken) return@quietly wrong(Trouble.EXISTS.text)
+                    shell.closeSheet()
+                    shell.pane.selection.clear()
+                    app.jobs.start("Compression", { outcome -> if (outcome is Outcome.Done) shell.say("Archive créée") else tell(outcome, "compressé") }) { job ->
+                        zip(drive(place.drive), paths, drive(place.drive), Paths.join(place.path, name), job::cancelled, job::show)
+                    }
+                }
+            }
         }
     }
 
