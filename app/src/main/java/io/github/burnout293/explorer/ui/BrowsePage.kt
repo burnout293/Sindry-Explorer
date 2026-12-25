@@ -60,6 +60,7 @@ import io.github.burnout293.explorer.files.Trouble
 import io.github.burnout293.explorer.files.arranged
 import io.github.burnout293.explorer.files.trouble
 import io.github.burnout293.explorer.system.Storage
+import io.github.burnout293.explorer.net.glyph
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -286,7 +287,11 @@ fun Tree() {
     }
 }
 
-fun io.github.burnout293.explorer.Actions.glyph(drive: io.github.burnout293.explorer.files.Drive): Int = if (drive.id == Storage.PHONE) R.drawable.g_smartphone else R.drawable.g_usb
+fun io.github.burnout293.explorer.Actions.glyph(drive: io.github.burnout293.explorer.files.Drive): Int = when {
+    drive.id == Storage.PHONE -> R.drawable.g_smartphone
+    drive.id == io.github.burnout293.explorer.system.Drives.ROOT -> R.drawable.g_terminal
+    else -> app.store.config.value.servers.firstOrNull { it.driveId == drive.id }?.protocol?.glyph ?: R.drawable.g_usb
+}
 
 private class Act(val glyph: Int, val text: String, val run: () -> Unit)
 

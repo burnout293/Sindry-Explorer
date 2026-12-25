@@ -93,6 +93,12 @@ dependencies {
     implementation(libs.xz)
     implementation(libs.junrar)
     implementation(libs.zip4j)
+    implementation(libs.smbj)
+    implementation(libs.dcerpc)
+    implementation(libs.jsch)
+    implementation(libs.commons.net)
+    implementation(libs.okhttp)
+    runtimeOnly(libs.slf4j.nop)
     implementation(libs.media3.exoplayer)
 
     testImplementation(libs.junit)

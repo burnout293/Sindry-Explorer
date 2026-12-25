@@ -40,8 +40,10 @@ import io.github.burnout293.explorer.files.Drive
 import io.github.burnout293.explorer.files.Entry
 import io.github.burnout293.explorer.files.Kind
 import io.github.burnout293.explorer.files.Paths
+import io.github.burnout293.explorer.files.RootDrive
 import io.github.burnout293.explorer.files.Texts
 import io.github.burnout293.explorer.files.walk
+import io.github.burnout293.explorer.system.Drives
 import io.github.burnout293.explorer.system.Storage
 import java.text.Normalizer
 import java.util.concurrent.CancellationException
@@ -80,6 +82,22 @@ fun SettingsPage() {
         Choices(listOf(7 to "7 jours", 30 to "30 jours", 0 to "Jamais vidée"), config.binDays) { v -> store.edit { it.copy(binDays = v) } }
         Heading("Sécurité")
         SwitchLine("Verrouiller Explorer avec l’empreinte ou le code", config.lock) { v -> store.edit { it.copy(lock = v) } }
+        Heading("Système")
+        SwitchLine("Accès root", config.root) { on ->
+            if (!on) {
+                store.edit { it.copy(root = false, rootWrite = false) }
+                actions.app.drives.remove(Drives.ROOT)
+            } else actions.quietly({ RootDrive().works() }) { ok -> if (ok) store.edit { it.copy(root = true) } else actions.shell.say("Ce téléphone ne donne pas d’accès root") }
+        }
+        if (config.root) SwitchLine("Écriture en root", config.rootWrite) { on ->
+            fun set() {
+                store.edit { it.copy(rootWrite = on) }
+                actions.app.drives.remove(Drives.ROOT)
+            }
+            if (!on) set() else actions.shell.sheet {
+                ConfirmSheet("Autoriser l’écriture en root ?", "Une erreur dans le système peut empêcher le téléphone de démarrer, et il n’y a pas de corbeille.", "Autoriser") { actions.shell.closeSheet(); set() }
+            }
+        }
         Heading("À propos")
         Text("Sindry Explorer ${BuildConfig.VERSION_NAME}. Icônes Lucide (ISC), police Archivo (OFL).", style = Type.small, color = LocalLook.current.dim)
     }

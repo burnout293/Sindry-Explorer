@@ -90,6 +90,7 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
                                     Page.Browse -> BrowsePage()
                                     is Page.Find -> FindPage(page)
                                     Page.Settings -> SettingsPage()
+                                    Page.Net -> io.github.burnout293.explorer.net.NetPage()
                                     Page.Trash -> TrashPage()
                                     is Page.View -> ViewPage(page)
                                 }

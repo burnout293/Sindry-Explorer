@@ -1,6 +1,7 @@
 package io.github.burnout293.explorer.data
 
 import io.github.burnout293.explorer.files.SortBy
+import io.github.burnout293.explorer.net.Server
 import kotlinx.serialization.Serializable
 
 enum class LookStyle(val label: String) { GLASS("Verre flouté"), INK("Encre"), WALLPAPER("Couleurs du fond") }
@@ -22,5 +23,9 @@ data class Config(
     /** 0: the bin is only emptied by hand. */
     val binDays: Int = 30,
     val lock: Boolean = false,
+    /** Shows the whole system on a rooted phone. */
+    val root: Boolean = false,
+    val rootWrite: Boolean = false,
+    val servers: List<Server> = emptyList(),
     val favourites: List<Place> = emptyList(),
 )

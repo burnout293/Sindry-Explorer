@@ -47,6 +47,7 @@ import io.github.burnout293.explorer.files.LocalDrive
 import io.github.burnout293.explorer.files.Paths
 import io.github.burnout293.explorer.files.Space
 import io.github.burnout293.explorer.files.Texts
+import io.github.burnout293.explorer.system.Drives
 import io.github.burnout293.explorer.system.Storage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -192,7 +193,14 @@ private fun recent(context: Context, phone: LocalDrive): List<Pair<Place, Entry>
 }
 
 /** The doors to the other pages of the app. */
-private fun moreDoors(@Suppress("UNUSED_PARAMETER") actions: Actions): List<Door> = emptyList()
+private fun moreDoors(actions: Actions): List<Door> = actions.app.store.config.value.let { config ->
+    listOfNotNull(
+        Door(R.drawable.g_network, "Réseau", if (config.servers.isEmpty()) "PC, NAS, box, serveurs" else config.servers.joinToString(", ") { it.name }) { actions.shell.go(Page.Net) },
+        if (config.root) Door(R.drawable.g_terminal, "Système", if (config.rootWrite) "Root, lecture et écriture" else "Root, lecture seule") { actions.shell.open(Place(Drives.ROOT)) } else null,
+    )
+}
 
 /** Every drive the side panel can lead to. */
-fun Actions.openDrives(): List<Drive> = app.storage.drives.value
+fun Actions.openDrives(): List<Drive> = app.store.config.value.let { config ->
+    app.storage.drives.value + config.servers.mapNotNull { app.drives[it.driveId] } + listOfNotNull(if (config.root) app.drives[Drives.ROOT] else null)
+}

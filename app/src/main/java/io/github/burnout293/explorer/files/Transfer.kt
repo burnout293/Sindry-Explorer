@@ -107,9 +107,14 @@ class Transfer(
         }
         val target = Paths.join(dir, name)
         if (instant && to.stat(target) == null) {
-            from.rename(path, target)
-            done++
-            return
+            try {
+                from.rename(path, target)
+                done++
+                return
+            } catch (e: FilesException) {
+                // Two shares of one server are two places: the files must travel.
+                if (e.trouble != Trouble.UNSUPPORTED) throw e
+            }
         }
         val before = failed.size
         tree(path, entry, target)

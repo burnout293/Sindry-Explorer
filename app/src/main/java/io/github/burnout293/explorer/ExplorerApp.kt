@@ -16,7 +16,7 @@ class ExplorerApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val store by lazy { ConfigStore(this, scope) }
     val storage by lazy { Storage(this) }
-    val drives by lazy { Drives(storage) }
+    val drives by lazy { Drives(storage, store) }
     val jobs by lazy { Jobs(this, scope) }
     val wallpaper by lazy { Wallpaper(this, scope) }
 
