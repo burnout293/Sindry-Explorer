@@ -214,7 +214,7 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
 
     private fun route(request: Request): Response {
         val path = request.path
-        if (full && safePort > 0 && !request.secure && !(path.startsWith("/web/") || path == "/gift" || path.startsWith("/gift/") || path == "/api/gift" || path == "/api/login")) {
+        if (full && safePort > 0 && !request.secure && !(path.startsWith("/web/") || path == "/gift" || path.startsWith("/gift/") || path.startsWith("/up/") || path == "/api/gift" || path == "/api/login")) {
             // Without encryption, only what is for another phone.
             if (request.method != "GET" && request.method != "HEAD") throw HttpError(403, "La connexion doit être chiffrée")
             val name = request.header("host").orEmpty().let { it.substringBeforeLast(':', it) }

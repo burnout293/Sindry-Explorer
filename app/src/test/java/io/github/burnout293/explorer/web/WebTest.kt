@@ -344,6 +344,13 @@ class WebTest {
             val own = cookie.substringBefore(';')
             assertEquals(200, go("https://127.0.0.1:${safe.actual}/api/state", own).code)
             assertEquals(307, go("http://127.0.0.1:${server.actual}/api/state", own).code)
+            // Another phone sends big files without encryption, and only that.
+            site.gifts = emptyList()
+            key = post("/api/login", """{"token":"${site.token}"}""").headers["Set-Cookie"]!!.substringAfter("partage=").substringBefore(';')
+            val way = Regex("\"id\":\"(\\w+)\"").find(post("/gift/up", """{"p":"gros.bin","s":3}""").text)!!.groupValues[1]
+            assertEquals(200, piece(way, 0, byteArrayOf(1, 2, 3)))
+            assertEquals(200, ask("POST", "/up/end?id=$way").code)
+            assertEquals(403, post("/api/up", """{"d":"phone","p":"x","s":3}""").code)
             assertArrayEquals(cert.certificate.encoded, go("https://127.0.0.1:${safe.actual}/certificat", own).bytes)
             // The network drive: Basic only here, nothing at all without encryption.
             site.dav = true
@@ -704,28 +711,38 @@ class WebTest {
 
     /** Not a check: keeps the page open for a real browser. WEB_DEMO names a folder with « phone » and « usb ». */
     @Test fun demo() {
-        val dir = System.getenv("WEB_DEMO")?.let(::File)
-        assumeTrue(dir != null)
-        val phone = LocalDrive("phone", "Stockage interne", dir!!.resolve("phone"), hasBin = true)
+        val all = System.getenv("WEB_DEMO")?.split(':')?.map(::File)
+        assumeTrue(all != null)
+        all!!.map { dir -> thread { demo(dir) } }.forEach { it.join() }
+    }
+
+    /** One phone in a folder, driven by the files that a browser check leaves there. */
+    private fun demo(dir: File) {
+        val phone = LocalDrive("phone", "Stockage interne", dir.resolve("phone"), hasBin = true)
         val host = TestHost(listOf(phone, LocalDrive("usb", "Clé USB", dir.resolve("usb"), hasBin = true)))
-        val site = Site(host)
+        val ahead = java.util.concurrent.atomic.AtomicLong()
+        val clock = { System.currentTimeMillis() + ahead.get() }
+        val site = Site(host, gate = Gate(clock), clock = clock)
         site.gifts = listOf("Download/Film.mp4", "DCIM/Camera/Photo 1.jpg", "Documents").mapNotNull { p -> phone.stat(p)?.let { Gift(phone, p, it) } }
         val cert = Cert.make(LocalName.NAMES, listOf(java.net.InetAddress.getByName("127.0.0.1")))
-        val safe = HttpServer(18443, cert.context()) { site.answer(it) }.also { it.start() }
-        HttpServer(18080) { site.answer(it) }.use {
+        host.cert = cert
+        val safe = HttpServer(0, cert.context()) { site.answer(it) }.also { it.start() }
+        HttpServer(0) { site.answer(it) }.use {
             it.start()
             site.remember = true
-            while (!dir.resolve("stop").exists()) { 
+            while (!dir.resolve("stop").exists()) {
                 site.readOnly = dir.resolve("readonly").exists()
                 site.word = dir.resolve("word").takeIf { f -> f.exists() }?.readText().orEmpty()
-                dir.resolve("code").writeText("${site.code} ${site.token} ${it.actual}")
                 site.safePort = if (dir.resolve("https").exists()) safe.actual else 0
                 dir.resolve("texte").takeIf { f -> f.exists() }?.let { f -> site.offerText(f.readText()); f.delete() }
-                dir.resolve("etat").writeText((host.told + "bloqués ${host.banned.size}").joinToString("\n"))
+                if (dir.resolve("plus5min").delete()) ahead.addAndGet(301_000)
                 if (dir.resolve("libre").delete()) host.banned.clear()
-                Thread.sleep(500)
-             }
-             safe.close()
+                if (dir.resolve("dehors").delete()) site.seen().forEach { one -> site.cut(one.mark) }
+                dir.resolve("etat").writeText((host.told + "bloqués ${host.banned.size}").joinToString("\n"))
+                dir.resolve("code.new").apply { writeText("${site.code} ${site.token} ${it.actual} ${safe.actual}") }.renameTo(dir.resolve("code"))
+                Thread.sleep(200)
+            }
+            safe.close()
         }
     }
 }

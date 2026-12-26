@@ -268,7 +268,8 @@ async function receive(to, files, clash) {
       const there = new Set((await api('/api/list' + Q(to))).entries.map(e => e.n.toLowerCase())), tops = [...new Set(files.map(f => f[0].split('/')[0]))].filter(n => there.has(n.toLowerCase()));
       if (tops.length) return clashAsk(tops, k => receive(to, files, k));
     }
-    for (const [p] of files.filter(f => !f[1])) { try { await api('/api/mkdir', { d: to.d, p: join(to.p, p) }); } catch (e) { if (e.status !== 409) throw e; } }
+    const empty = new Set(files.filter(f => !f[1]).flatMap(([p]) => p.split('/').map((_, i, all) => all.slice(0, i + 1).join('/'))));
+    for (const p of empty) { try { await api('/api/mkdir', { d: to.d, p: join(to.p, p) }); } catch (e) { if (e.status !== 409) throw e; } }
     const jobs = files.filter(f => f[1]).map(([p, f]) => ({ file: f, one: x => '/upload' + Q({ d: to.d, p: join(to.p, p), t: f.lastModified, clash, ...x }), many: '/api/up', body: { d: to.d, p: join(to.p, p), clash } }));
     if (!jobs.length) return reload();
     const box = { stop: false }, s = sending(jobs.length > 1 ? jobs.length + ' fichiers' : files.find(f => f[1])[0], () => { box.stop = true; box.xhrs && box.xhrs.forEach(x => x.abort()); });
