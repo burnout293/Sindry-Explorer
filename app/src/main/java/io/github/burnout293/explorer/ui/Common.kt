@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -143,7 +145,7 @@ fun Field(
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) Text(hint, style = Type.body, color = look.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
-                value, onChange, modifier.fillMaxWidth(), textStyle = Type.body, singleLine = true, cursorBrush = SolidColor(look.accent),
+                value, onChange, modifier.fillMaxWidth().semantics { contentDescription = hint }, textStyle = Type.body, singleLine = true, cursorBrush = SolidColor(look.accent),
                 keyboardOptions = options, keyboardActions = actions, visualTransformation = if (hidden) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             )
         }
@@ -164,7 +166,7 @@ fun FieldValue(
         Box(Modifier.weight(1f)) {
             if (value.text.isEmpty()) Text(hint, style = Type.body, color = look.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
-                value, onChange, modifier.fillMaxWidth(), textStyle = Type.body, singleLine = true, cursorBrush = SolidColor(look.accent),
+                value, onChange, modifier.fillMaxWidth().semantics { contentDescription = hint }, textStyle = Type.body, singleLine = true, cursorBrush = SolidColor(look.accent),
                 keyboardOptions = options, keyboardActions = actions,
             )
         }

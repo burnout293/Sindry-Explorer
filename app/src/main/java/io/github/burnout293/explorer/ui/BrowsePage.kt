@@ -169,7 +169,7 @@ private fun Entries(listing: Listing, pane: Pane, active: Boolean, open: (Entry)
         ViewAs.LIST -> LazyColumn(Modifier.fillMaxSize(), pane.list(place), contentPadding = PaddingValues(bottom = 20.dp)) {
             items(listing.entries, key = { it.name }) { entry ->
                 Box(mark(entry).padding(horizontal = 14.dp)) {
-                    ListLine(entry.name, if (entry.dir) date(entry.time) else "${date(entry.time)}, ${Texts.size(entry.size)}", leading = { Face(full(entry), entry, Modifier.size(42.dp)) })
+                    ListLine(entry.name, listOfNotNull(if (entry.time > 0) date(entry.time) else null, if (entry.dir) null else Texts.size(entry.size)).joinToString(", "), leading = { Face(full(entry), entry, Modifier.size(42.dp)) })
                 }
             }
         }
@@ -191,7 +191,7 @@ private fun Entries(listing: Listing, pane: Pane, active: Boolean, open: (Entry)
                         Row(mark(entry).fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                             Face(full(entry), entry, Modifier.size(26.dp), glyph = 20.dp, round = 5.dp, back = false)
                             Text(entry.name, Modifier.weight(1f), style = Type.small, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                            if (dates) cell(date(entry.time), 112)
+                            if (dates) cell(if (entry.time > 0) date(entry.time) else "", 112)
                             if (types) cell(Kind.of(entry).label, 108)
                             cell(if (entry.dir) "" else Texts.size(entry.size), 68, end = true)
                         }
