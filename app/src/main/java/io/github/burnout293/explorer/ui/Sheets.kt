@@ -161,8 +161,10 @@ fun DetailsSheet(place: Place, entry: Entry) {
 fun PasswordSheet(name: String, onWord: (String, (String) -> Unit) -> Unit) {
     var word by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     SheetBody(name, "Cette archive est protégée par un mot de passe.") {
-        Column(Modifier.padding(top = 8.dp)) { Secret(word, { word = it; wrong = "" }, "Mot de passe") { onWord(word) { wrong = it } } }
+        Column(Modifier.padding(top = 8.dp)) { Secret(word, { word = it; wrong = "" }, "Mot de passe", { onWord(word) { wrong = it } }, Modifier.focusRequester(focus)) }
         Text(wrong, Modifier.padding(vertical = 8.dp), style = Type.small)
         Flow {
             PillButton("Ouvrir", main = true) { if (word.isNotEmpty()) onWord(word) { wrong = it } }
@@ -173,10 +175,10 @@ fun PasswordSheet(name: String, onWord: (String, (String) -> Unit) -> Unit) {
 
 /** A field that hides what is typed, unless asked otherwise. */
 @Composable
-fun Secret(value: String, onChange: (String) -> Unit, hint: String, onDone: () -> Unit = {}) {
+fun Secret(value: String, onChange: (String) -> Unit, hint: String, onDone: () -> Unit = {}, modifier: Modifier = Modifier) {
     var shown by remember { mutableStateOf(false) }
     Field(
-        value, onChange, hint, options = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = ImeAction.Done), actions = KeyboardActions { onDone() },
+        value, onChange, hint, modifier, options = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = ImeAction.Done), actions = KeyboardActions { onDone() },
         hidden = !shown, trailing = { GlyphButton(R.drawable.g_eye_off, if (shown) "Cacher" else "Montrer") { shown = !shown } },
     )
 }

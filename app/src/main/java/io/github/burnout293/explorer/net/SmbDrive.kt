@@ -113,9 +113,10 @@ class SmbDrive(private val server: Server, private val password: String) : Drive
 
     override fun list(path: String): List<Entry> {
         if (spot(path).share.isEmpty()) return guarded {
-            ServerService(SMBTransportFactories.SRVSVC.getTransport(session())).shares1
+            // The library names a class that Android lacks when an answer is damaged.
+            try { ServerService(SMBTransportFactories.SRVSVC.getTransport(session())).shares1
                 // Printers and pipes are not folders; names in "$" are for administrators.
-                .filter { it.type and 0x3 == 0 && !it.netName.endsWith("$") }.map { Entry(it.netName, true) }
+                .filter { it.type and 0x3 == 0 && !it.netName.endsWith("$") }.map { Entry(it.netName, true) } } catch (e: LinkageError) { throw IOException(e) }
         }
         return on(path) { share, p ->
             share.list(p).filter { it.fileName != "." && it.fileName != ".." }.map {
