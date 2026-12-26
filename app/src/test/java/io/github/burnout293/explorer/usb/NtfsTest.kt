@@ -94,6 +94,7 @@ class NtfsTest {
     }
 
     @Test fun compressed_files_were_really_compressed() {
+        assumeTrue("setfattr absent", runCatching { ProcessBuilder("setfattr", "--version").start().waitFor() }.getOrDefault(1) == 0)
         val (image, used) = filled(32, emptyList()) { at ->
             File(at, "serré").mkdir()
             run("setfattr", "-n", "system.ntfs_attrib", "-v", "0x10080000", File(at, "serré").path)

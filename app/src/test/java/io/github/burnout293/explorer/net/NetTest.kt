@@ -120,6 +120,7 @@ class NetTest {
     }
 
     @Test fun ftp() {
+        assumeTrue("pyftpdlib absent", runCatching { ProcessBuilder("python3", "-c", "import pyftpdlib").start().waitFor() }.getOrDefault(1) == 0)
         serve("python3", "-m", "pyftpdlib", "-i", "127.0.0.1", "-p", "$port", "-w", "-d", served.path, "-u", "moi", "-P", "secret")
         wrongPassword { FtpDrive(server(Protocol.FTP), "faux") }
         check(FtpDrive(server(Protocol.FTP), "secret"))
@@ -129,6 +130,9 @@ class NetTest {
         serve("rclone", "serve", "webdav", served.path, "--addr", "127.0.0.1:$port", "--user", "moi", "--pass", "secret", "--baseurl", "/mes fichiers", "--vfs-cache-mode", "writes", "--vfs-write-back", "0")
         wrongPassword { DavDrive(server(Protocol.DAV, "mes fichiers"), "faux") }
         check(DavDrive(server(Protocol.DAV, "mes fichiers"), "secret"), dates = false)
+        // Asked in https, it must be recognised as a plain server.
+        val e = assertThrows(java.io.IOException::class.java) { DavDrive(server(Protocol.DAV, "mes fichiers", secure = true), "secret").list("") }
+        assertTrue("$e", e is javax.net.ssl.SSLException && Trust.reason(e) == null && speaksPlainHttp("127.0.0.1", port))
     }
 
     @Test fun davWithItsOwnCertificate() {
@@ -137,6 +141,7 @@ class NetTest {
         serve("rclone", "serve", "webdav", served.path, "--addr", "127.0.0.1:$port", "--user", "moi", "--pass", "secret", "--cert", "${folder.root}/c", "--key", "${folder.root}/k", "--vfs-cache-mode", "writes", "--vfs-write-back", "0")
         val e = assertThrows(java.io.IOException::class.java) { DavDrive(server(Protocol.DAV, secure = true), "secret").list("") }
         val print = (Trust.reason(e) as UnknownServer).print
+        assertEquals(false, speaksPlainHttp("127.0.0.1", ServerSocket(0).use { it.localPort }))
         check(DavDrive(server(Protocol.DAV, secure = true, print = print), "secret"), dates = false)
         assertTrue("identité" in assertThrows(FilesException::class.java) { DavDrive(server(Protocol.DAV, secure = true, print = "AA"), "secret").list("") }.message!!)
     }

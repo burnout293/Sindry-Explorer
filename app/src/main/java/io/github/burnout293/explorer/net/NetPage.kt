@@ -41,6 +41,7 @@ import io.github.burnout293.explorer.ui.SwitchLine
 import io.github.burnout293.explorer.ui.Type
 import java.io.IOException
 import java.util.UUID
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -161,6 +162,7 @@ fun ServerSheet(old: Server?) {
                     e
                 }
             }
+            val plain = failure is SSLException && server.protocol == Protocol.DAV && Trust.reason(failure) == null && withContext(Dispatchers.IO) { speaksPlainHttp(where, number) }
             busy = false
             val unknown = failure?.let(Trust::reason) as? UnknownServer
             when {
@@ -171,6 +173,7 @@ fun ServerSheet(old: Server?) {
                     shell.open(Place(server.driveId))
                 }
                 unknown != null -> asked = unknown.print
+                plain -> wrong = "Cet appareil ne répond pas en https. Décoche « Connexion chiffrée (https) » pour t’y connecter en http, sans chiffrement."
                 failure is FilesException && failure.message != failure.trouble.text -> wrong = failure.message!!
                 failure.trouble() == Trouble.OFFLINE -> wrong = "Appareil injoignable. Vérifie l’adresse, le port, et qu’il est allumé sur le même réseau."
                 failure.trouble() == Trouble.LOGIN -> wrong = "Nom d’utilisateur ou mot de passe refusé"

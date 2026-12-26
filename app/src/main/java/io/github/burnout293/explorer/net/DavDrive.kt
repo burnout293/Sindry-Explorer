@@ -10,6 +10,8 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URLDecoder
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -31,6 +33,21 @@ import okio.buffer
 import org.w3c.dom.Element
 
 /** A NAS, a Nextcloud, or any server of files over the web. */
+/** Whether a server answers without encryption where https was expected. It is told nothing but "/". */
+fun speaksPlainHttp(host: String, port: Int): Boolean = try {
+    Socket().use { s ->
+        s.connect(InetSocketAddress(host, port), 5000)
+        s.soTimeout = 5000
+        s.getOutputStream().write("HEAD / HTTP/1.0\r\n\r\n".encodeToByteArray())
+        val start = ByteArray(5)
+        var n = 0
+        while (n < 5) n += s.getInputStream().read(start, n, 5 - n).takeIf { it > 0 } ?: break
+        start.decodeToString() == "HTTP/"
+    }
+} catch (_: IOException) {
+    false
+}
+
 class DavDrive(private val server: Server, password: String) : Drive, Closeable {
     override val id = server.driveId
     override val name = server.name

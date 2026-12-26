@@ -265,7 +265,8 @@ pc.addEventListener('click', e => {
   const ctx = pc.querySelector('.ctx'); if (ctx && !ctx.contains(e.target)) ctx.remove();
   const t = e.target.closest('[data-t]'), d = e.target.closest('[data-desk]'), hit = e.target.closest('[data-hit]');
   if (t) { const v = t.dataset.t; if (v === 'start') { P.start = !P.start; menu(); } else if (v === 'out') api('/api/logout', {}).finally(() => login('Session fermée.')); else { const w = W(v.slice(2)); if (w === topWin()) w.min = true; else { w.min = false; w.z = ++P.z; } place(w); bar(); } return; }
-  if (d) return openDesk(d.dataset.desk);
+  // One click opens; the second of a double click, a habit from Windows, must not open it again.
+  if (d) return e.detail > 1 ? undefined : openDesk(d.dataset.desk);
   if (hit) { const l = spot(hit.dataset.hit), n = last(l.p); P.start = false; menu(); add({ tabs: [{ d: l.d, p: parent(l.p) }], t: 0, sel: new Set([n]) }); return; }
   if (P.start && !e.target.closest('.start')) { P.start = false; menu(); }
   const s = e.target.closest('[data-win]'); if (!s) return; const w = W(s.dataset.win); if (!w) return;
