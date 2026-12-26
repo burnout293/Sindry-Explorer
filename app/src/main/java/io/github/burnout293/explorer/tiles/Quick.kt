@@ -3,9 +3,6 @@ package io.github.burnout293.explorer.tiles
 import android.service.quicksettings.TileService
 import androidx.annotation.DrawableRes
 import io.github.burnout293.explorer.R
-import io.github.burnout293.explorer.files.Entry
-import java.time.Instant
-import java.time.ZoneId
 import java.util.UUID
 
 /**
@@ -15,9 +12,6 @@ import java.util.UUID
 enum class Quick(val title: String, val phrase: String, @param:DrawableRes val glyph: Int, val service: Class<out TileService>) {
     PC("Accès PC", "Allume l’accès et montre l’adresse. Un autre appui l’éteint.", R.drawable.t_pc, PcTile::class.java),
     SEND("Envoi QR", "Vers un autre téléphone. Page allumée, un appui l’éteint.", R.drawable.t_send, SendTile::class.java),
-    FIND("Fichiers", "Cherche dans tout le téléphone, clavier prêt.", R.drawable.t_find, FindTile::class.java),
-    DOWNLOADS("Téléchargés", "Tes téléchargements, les plus récents en premier, et combien sont neufs aujourd’hui.", R.drawable.t_downloads, DownloadsTile::class.java),
-    CLEAN("Nettoyage", "Montre la place libre et mène au ménage.", R.drawable.t_clean, CleanTile::class.java),
 }
 
 /** What a tile asked the app to do, once it is unlocked. Without a [quick], the page of the tiles. */
@@ -51,12 +45,4 @@ object Subtitles {
     const val NO_ACCESS = "Bloqué"
 
     fun gifts(n: Int) = if (n == 0) "Allumé" else if (n == 1) "1 prêt" else "$n prêts"
-
-    fun arrived(n: Int) = if (n == 0) "0 neuf" else if (n == 1) "1 neuf" else "$n neufs"
-}
-
-/** How many files of a folder date from today. */
-fun List<Entry>.today(now: Long, zone: ZoneId): Int {
-    val midnight = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
-    return count { !it.dir && !it.hidden && it.time >= midnight }
 }

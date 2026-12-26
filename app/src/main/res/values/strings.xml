@@ -3,7 +3,4 @@
     <string name="app_name">Sindry Explorer</string>
     <string name="tile_pc">Accès PC</string>
     <string name="tile_send">Envoi QR</string>
-    <string name="tile_find">Fichiers</string>
-    <string name="tile_downloads">Téléchargés</string>
-    <string name="tile_clean">Nettoyage</string>
 </resources>

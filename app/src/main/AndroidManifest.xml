@@ -69,21 +69,6 @@
             </intent-filter>
             <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
         </service>
-        <service android:name=".tiles.FindTile" android:exported="true" android:icon="@drawable/t_find" android:label="@string/tile_find" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-        <service android:name=".tiles.DownloadsTile" android:exported="true" android:icon="@drawable/t_downloads" android:label="@string/tile_downloads" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-        <service android:name=".tiles.CleanTile" android:exported="true" android:icon="@drawable/t_clean" android:label="@string/tile_clean" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

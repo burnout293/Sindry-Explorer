@@ -5,22 +5,16 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
-import android.os.Environment
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import io.github.burnout293.explorer.ExplorerApp
 import io.github.burnout293.explorer.MainActivity
-import io.github.burnout293.explorer.files.Texts
-import io.github.burnout293.explorer.system.Storage
-import java.io.IOException
-import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * A tile that tells the truth whenever the panel is open: Android wakes it at each opening, and it follows
@@ -100,28 +94,4 @@ class SendTile : QuickTile(Quick.SEND) {
     }
 
     override fun turnOff(): Boolean = (app.web.state.value.gifts != null).also { if (it) app.web.closeGifts() }
-}
-
-class FindTile : QuickTile(Quick.FIND) {
-    override suspend fun watch() = show(false, if (app.storage.allowed()) "Chercher" else Subtitles.NO_ACCESS)
-}
-
-class DownloadsTile : QuickTile(Quick.DOWNLOADS) {
-    override suspend fun watch() = app.jobs.version.collect {
-        val note = if (!app.storage.allowed()) Subtitles.NO_ACCESS else if (isLocked) null else withContext(Dispatchers.IO) {
-            try {
-                app.drives[Storage.PHONE]?.list(Environment.DIRECTORY_DOWNLOADS)?.today(System.currentTimeMillis(), ZoneId.systemDefault())?.let(Subtitles::arrived)
-            } catch (_: IOException) {
-                null
-            }
-        }
-        show(false, note)
-    }
-}
-
-class CleanTile : QuickTile(Quick.CLEAN) {
-    override suspend fun watch() = app.jobs.version.collect {
-        val free = withContext(Dispatchers.IO) { app.drives[Storage.PHONE]?.space()?.free }
-        show(false, if (!app.storage.allowed()) Subtitles.NO_ACCESS else free?.let(Texts::size))
-    }
 }

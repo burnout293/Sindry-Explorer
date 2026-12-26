@@ -75,9 +75,6 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
                 if (wish.turnOn && !app.web.state.value.full) openPc()
             }
             Quick.SEND -> shell.turnTo(Page.Give)
-            Quick.FIND -> shell.findAnew()
-            Quick.DOWNLOADS -> shell.openFresh(Place(Storage.PHONE, android.os.Environment.DIRECTORY_DOWNLOADS))
-            Quick.CLEAN -> shell.turnTo(Page.Clean)
             null -> shell.turnTo(Page.Tiles)
         }
     }

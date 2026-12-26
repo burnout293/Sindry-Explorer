@@ -8,18 +8,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import io.github.burnout293.explorer.data.Config
 import io.github.burnout293.explorer.data.Place
 import io.github.burnout293.explorer.files.Entry
 import io.github.burnout293.explorer.files.Paths
-import io.github.burnout293.explorer.files.SortBy
 import io.github.burnout293.explorer.system.Storage
 
 sealed interface Page {
     data object Home : Page
     data object Browse : Page
-    /** Another [turn] is another search, with an empty field and the keyboard ready. */
-    data class Find(val place: Place? = null, val turn: Int = 0) : Page
+    data class Find(val place: Place? = null) : Page
     data object Settings : Page
     data object Trash : Page
     data object Net : Page
@@ -50,12 +47,6 @@ class Pane(first: Place) {
             tabs[tab] = value
             selection.clear()
         }
-
-    /** A folder shown with the latest files first, whatever the usual order. */
-    var fresh by mutableStateOf<Place?>(null)
-
-    /** How the folder on screen is sorted, and whether backwards. */
-    fun order(config: Config): Pair<SortBy, Boolean> = if (fresh == place) SortBy.DATE to true else config.sort to config.down
 
     /** What is on screen, for "select all" and to come back without a blank. */
     var listing by mutableStateOf<Listing?>(null)
@@ -134,7 +125,6 @@ class Shell {
     fun open(place: Place) {
         sheets.clear()
         pane.place = place
-        pane.fresh = null
         if (page != Page.Browse) pages += Page.Browse
     }
 
@@ -143,19 +133,6 @@ class Shell {
         if (page == this.page) return sheets.clear()
         pages.remove(page)
         go(page)
-    }
-
-    fun findAnew() {
-        val last = pages.filterIsInstance<Page.Find>().maxOfOrNull { it.turn } ?: 0
-        pages.removeAll { it is Page.Find }
-        go(Page.Find(turn = last + 1))
-    }
-
-    fun openFresh(place: Place) {
-        stay = null
-        if (page != Page.Browse) pages.remove(Page.Browse)
-        open(place)
-        pane.fresh = place
     }
 
     /** Goes into an archive, from where it is. */
