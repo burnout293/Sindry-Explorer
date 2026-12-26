@@ -38,7 +38,7 @@ abstract class QuickTile(private val quick: Quick) : TileService() {
     protected open fun turnOff(): Boolean = false
     protected open val turnsOn get() = false
 
-    override fun onTileAdded() = app.addedTile(quick, true)
+    override fun onTileAdded() = onStartListening()
 
     override fun onTileRemoved() = app.addedTile(quick, false)
 
@@ -96,14 +96,14 @@ class PcTile : QuickTile(Quick.PC) {
 class SendTile : QuickTile(Quick.SEND) {
     override suspend fun watch() = app.web.state.collect {
         val gifts = it.gifts
-        show(gifts != null, if (gifts == null) if (app.storage.allowed()) "Vers un téléphone" else Subtitles.NO_ACCESS else if (isLocked) "Allumé" else Subtitles.gifts(gifts.size))
+        show(gifts != null, if (gifts == null) if (app.storage.allowed()) "Éteint" else Subtitles.NO_ACCESS else if (isLocked) "Allumé" else Subtitles.gifts(gifts.size))
     }
 
     override fun turnOff(): Boolean = (app.web.state.value.gifts != null).also { if (it) app.web.closeGifts() }
 }
 
 class FindTile : QuickTile(Quick.FIND) {
-    override suspend fun watch() = show(false, if (app.storage.allowed()) "Par son nom" else Subtitles.NO_ACCESS)
+    override suspend fun watch() = show(false, if (app.storage.allowed()) "Chercher" else Subtitles.NO_ACCESS)
 }
 
 class DownloadsTile : QuickTile(Quick.DOWNLOADS) {
@@ -122,6 +122,6 @@ class DownloadsTile : QuickTile(Quick.DOWNLOADS) {
 class CleanTile : QuickTile(Quick.CLEAN) {
     override suspend fun watch() = app.jobs.version.collect {
         val free = withContext(Dispatchers.IO) { app.drives[Storage.PHONE]?.space()?.free }
-        show(false, if (!app.storage.allowed()) Subtitles.NO_ACCESS else free?.let { "${Texts.size(it)} libres" })
+        show(false, if (!app.storage.allowed()) Subtitles.NO_ACCESS else free?.let(Texts::size))
     }
 }

@@ -14,9 +14,9 @@ import java.util.UUID
  */
 enum class Quick(val title: String, val phrase: String, @param:DrawableRes val glyph: Int, val service: Class<out TileService>) {
     PC("Accès PC", "Allume l’accès et montre l’adresse. Un autre appui l’éteint.", R.drawable.t_pc, PcTile::class.java),
-    SEND("Envoyer par QR", "Mène au QR code. Quand la page est allumée, un appui l’éteint.", R.drawable.t_send, SendTile::class.java),
-    FIND("Chercher fichier", "Cherche dans tout le téléphone, clavier prêt.", R.drawable.t_find, FindTile::class.java),
-    DOWNLOADS("Téléchargements", "Les plus récents en premier, et combien sont arrivés aujourd’hui.", R.drawable.t_downloads, DownloadsTile::class.java),
+    SEND("Envoi QR", "Vers un autre téléphone. Page allumée, un appui l’éteint.", R.drawable.t_send, SendTile::class.java),
+    FIND("Fichiers", "Cherche dans tout le téléphone, clavier prêt.", R.drawable.t_find, FindTile::class.java),
+    DOWNLOADS("Téléchargés", "Tes téléchargements, les plus récents en premier, et combien sont neufs aujourd’hui.", R.drawable.t_downloads, DownloadsTile::class.java),
     CLEAN("Nettoyage", "Montre la place libre et mène au ménage.", R.drawable.t_clean, CleanTile::class.java),
 }
 
@@ -46,13 +46,13 @@ class Tickets {
     }
 }
 
-/** What the tiles say under their name. */
+/** What the tiles say under their name. Some phones cut it after six letters: what matters comes first. */
 object Subtitles {
-    const val NO_ACCESS = "Accès à autoriser"
+    const val NO_ACCESS = "Bloqué"
 
-    fun gifts(n: Int) = if (n == 0) "Prêt à recevoir" else if (n == 1) "1 élément proposé" else "$n éléments proposés"
+    fun gifts(n: Int) = if (n == 0) "Allumé" else if (n == 1) "1 prêt" else "$n prêts"
 
-    fun arrived(n: Int) = if (n == 0) "Rien de neuf" else "$n aujourd’hui"
+    fun arrived(n: Int) = if (n == 0) "0 neuf" else if (n == 1) "1 neuf" else "$n neufs"
 }
 
 /** How many files of a folder date from today. */

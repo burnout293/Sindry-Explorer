@@ -46,7 +46,7 @@ class TilesTest {
             assertEquals("android.permission.BIND_QUICK_SETTINGS_TILE", service.getAttributeNS(android, "permission"))
             assertEquals("true", service.getAttributeNS(android, "exported"))
             assertEquals(quick.title, strings[service.getAttributeNS(android, "label").removePrefix("@string/")])
-            assertTrue(quick.title, quick.title.length <= 18)
+            assertTrue(quick.title, quick.title.length <= 11)
         }
     }
 
@@ -56,8 +56,8 @@ class TilesTest {
         val files = listOf(Entry("hier.pdf", false, 1, at(28, 23, 59)), Entry("nuit.pdf", false, 1, at(29, 0, 0)), Entry("jour.pdf", false, 1, at(29, 9, 0)), Entry("Dossier", true, 0, at(29, 9, 0)), Entry(".pending-1", false, 1, at(29, 9, 0)))
         // The clocks change on that day.
         assertEquals(2, files.today(at(29, 12, 0), zone))
-        assertEquals("Rien de neuf", Subtitles.arrived(0))
-        assertEquals("1 élément proposé", Subtitles.gifts(1))
+        assertEquals("0 neuf", Subtitles.arrived(0))
+        assertEquals("1 prêt", Subtitles.gifts(1))
     }
 
     @Test fun latest_first_only_where_the_tile_leads() {

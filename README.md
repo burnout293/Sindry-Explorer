@@ -17,7 +17,7 @@ dans la même fenêtre. Usage personnel, sans compte ni publicité, et rien n'es
 | **Cloud** | Google Drive, OneDrive, Dropbox, avec tes propres identifiants |
 | **Applis** | installer un APK, un APKS ou un XAPK, voir les permissions avant, extraire l'APK d'une appli |
 | **Nettoyage** | gros fichiers, doublons au contenu identique, dossiers vides, APK déjà installés |
-| **Tuiles rapides** | Accès PC, envoyer par QR, chercher, téléchargements, nettoyage, dans le volet d'Android |
+| **Tuiles rapides** | Accès PC, envoi par QR, recherche, téléchargements, nettoyage, dans le volet d'Android |
 | **Root** | système en lecture seule par défaut, écriture à activer soi-même |
 
 ## Installer
