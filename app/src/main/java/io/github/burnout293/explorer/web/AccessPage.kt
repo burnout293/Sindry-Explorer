@@ -1,12 +1,14 @@
 package io.github.burnout293.explorer.web
 
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,6 +59,7 @@ import io.github.burnout293.explorer.R
 import io.github.burnout293.explorer.data.Stay
 import io.github.burnout293.explorer.ui.Choices
 import io.github.burnout293.explorer.ui.ConfirmSheet
+import io.github.burnout293.explorer.ui.Field
 import io.github.burnout293.explorer.ui.Flow
 import io.github.burnout293.explorer.ui.Glyph
 import io.github.burnout293.explorer.ui.Heading
@@ -63,6 +67,7 @@ import io.github.burnout293.explorer.ui.Line
 import io.github.burnout293.explorer.ui.LocalActions
 import io.github.burnout293.explorer.ui.LocalConfig
 import io.github.burnout293.explorer.ui.LocalLook
+import io.github.burnout293.explorer.ui.Page
 import io.github.burnout293.explorer.ui.PillButton
 import io.github.burnout293.explorer.ui.Secret
 import io.github.burnout293.explorer.ui.SheetBody
@@ -75,7 +80,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private const val DAY = 86_400_000L
 private val NAMES = mapOf("lagon" to "Lagon", "braise" to "Braise", "dunes" to "Dunes")
 
 @Composable
@@ -94,47 +98,64 @@ fun AccessPage() {
             else if (all?.isEmpty() == true) Soft(NO_WIFI)
             else if (all != null) {
                 Soft("Ouvre cette adresse dans le navigateur du PC, sur le même Wi-Fi.")
-                Code(web, all, state.port)
+                Code(web, all, state)
             }
         }
+        if (state.full) Flow(Modifier.padding(bottom = 4.dp)) { PillButton("Envoyer un texte au PC", glyph = R.drawable.g_send) { actions.shell.sheet { TextSheet() } } }
+        val here = seen()
+        val blocked = pc.blocked.size + web.waiting().count { w -> pc.blocked.none { it.from == w.from } }
+        Heading("Appareils")
+        Line(
+            R.drawable.g_monitor, when (here.size) { 0 -> "Aucun PC connecté"; 1 -> "1 connecté"; else -> "${here.size} connectés" },
+            when (blocked) { 0 -> "Aucun bloqué"; 1 -> "1 bloqué"; else -> "$blocked bloqués" }, trailing = { Glyph(R.drawable.g_chevron_right, null) },
+        ) { actions.shell.go(Page.Devices) }
         Heading("Fond de la page")
         Walls()
         Heading("Allumage automatique")
         Auto()
-        Heading("Code et PC connus")
-        Line(R.drawable.g_shield_check, "Ajouter à mon appli MFA", "Google, Microsoft Authenticator et d’autres") { actions.shell.sheet { MfaSheet() } }
-        SwitchLine("Proposer « Se souvenir de ce PC »", pc.remember) { on -> web.set { it.copy(remember = on, known = if (on) it.known else emptyList()) } }
-        Soft("Coché sur le PC, il évite de retaper le code pendant 30 jours. Ne le coche que sur un PC à toi.", align = TextAlign.Start)
-        val now = System.currentTimeMillis()
-        pc.known.filter { it.until > now }.forEach { known ->
-            val days = ((known.until - now + DAY - 1) / DAY).toInt()
-            Line(R.drawable.g_monitor, known.name, if (days > 1) "Encore $days jours" else "Dernier jour", trailing = { PillButton("Oublier") { web.forget(known.mark) } }, onClick = null)
+        Heading("Sécurité")
+        SwitchLine("Connexion chiffrée (HTTPS)", pc.https) { on ->
+            if (on) actions.quietly({ web.https(true) }) {} else actions.shell.sheet {
+                ConfirmSheet("Passer en HTTP ?", "Tes fichiers, ton code et ton mot de passe passeront en clair : quelqu’un sur le même Wi-Fi pourrait les lire.", "Passer en HTTP") { actions.quietly({ web.https(false) }) {} }
+            }
         }
-        Heading("Options")
-        SwitchLine("Lecture seule", pc.readOnly) { on -> web.set { it.copy(readOnly = on) } }
-        Soft("Le PC peut regarder et télécharger, sans rien modifier.", align = TextAlign.Start)
+        Soft(if (pc.https) "À la première visite, le navigateur prévient qu’il ne connaît pas ce téléphone : c’est normal, continue." else "Désactivée : tout ce qui passe peut être lu sur le Wi-Fi.", align = TextAlign.Start)
+        if (pc.https) Line(R.drawable.g_shield_check, "Empreinte du certificat", "Pour vérifier que le PC parle bien à ce téléphone") { actions.shell.sheet { PrintSheet() } }
+        // Asked again each time the page opens.
+        var proved by remember { mutableStateOf(false) }
+        fun secret(then: () -> Unit) = if (proved) then() else actions.activity.prove { proved = true; then() }
+        Line(R.drawable.g_lock, "Ajouter à mon appli MFA", "Google, Microsoft Authenticator et d’autres") { secret { actions.shell.sheet { MfaSheet() } } }
         SwitchLine("Mot de passe fixe", pc.word.isNotEmpty()) { on ->
-            actions.shell.sheet {
-                if (on) WordSheet {}
-                else ConfirmSheet("Retirer le mot de passe ?", "Le code suffira sur la page web, et le lecteur réseau de Windows s’éteint.", "Retirer") { web.word("") }
+            secret {
+                actions.shell.sheet {
+                    if (on) WordSheet {}
+                    else ConfirmSheet("Retirer le mot de passe ?", "Le code suffira sur la page web, et le lecteur réseau de Windows s’éteint.", "Retirer") { web.word("") }
+                }
             }
         }
         Soft("Demandé sur la page web en plus du code. C’est aussi la clé du lecteur réseau de Windows.", align = TextAlign.Start)
-        SwitchLine("Lecteur réseau de Windows", pc.dav) { on ->
-            if (on && pc.word.isEmpty()) actions.shell.sheet { WordSheet { web.set { it.copy(dav = true) } } } else web.set { it.copy(dav = on) }
+        SwitchLine("Proposer « Se souvenir de ce PC »", pc.remember) { on -> web.set { it.copy(remember = on, known = if (on) it.known else emptyList()) } }
+        Soft("Coché sur le PC, il évite de retaper le code pendant 30 jours. Ne le coche que sur un PC à toi.", align = TextAlign.Start)
+        SwitchLine("Lecture seule", pc.readOnly) { on -> web.set { it.copy(readOnly = on) } }
+        Soft("Le PC peut regarder et télécharger, sans rien modifier.", align = TextAlign.Start)
+        Heading("Lecteur réseau de Windows")
+        SwitchLine("Dans « Ce PC »", pc.dav) { on ->
+            if (on && pc.word.isEmpty()) secret { actions.shell.sheet { WordSheet { web.set { it.copy(dav = true) } } } } else web.set { it.copy(dav = on) }
         }
+        val host = state.name.ifEmpty { all?.firstOrNull().orEmpty() }
         Soft(
-            if (pc.dav && state.full && !all.isNullOrEmpty()) "Dans l’explorateur de Windows, « Connecter un lecteur réseau » : \\\\${all[0]}@${state.port}\\dav. Nom libre, et ton mot de passe fixe."
-            else "Pour ajouter le téléphone à « Ce PC », comme un disque. Le mot de passe fixe suffit pour y entrer, sans code.",
+            if (pc.dav && state.full && host.isNotEmpty()) "Dans l’explorateur de Windows, « Connecter un lecteur réseau » : \\\\$host@${if (state.safePort > 0) "SSL@${state.safePort}" else "${state.port}"}\\dav. Nom libre, et ton mot de passe fixe."
+            else "Pour ajouter le téléphone à « Ce PC », comme un disque. Le mot de passe fixe suffit pour y entrer, sans code. Pour les gros fichiers, préfère la page web.",
             align = TextAlign.Start,
         )
-        Soft("Hors de tes Wi-Fi choisis, l’accès s’éteint après 15 min sans activité. La connexion n’est pas chiffrée : garde-la pour ton Wi-Fi, pas pour un réseau public.", Modifier.padding(top = 18.dp), TextAlign.Start)
+        if (pc.dav && pc.https) Line(R.drawable.g_shield_check, "Installer le certificat sur un PC", "À faire une fois par PC, sinon Windows refuse") { actions.shell.sheet { CertSheet() } }
+        Soft("Hors de tes Wi-Fi choisis, l’accès s’éteint après 15 min sans activité.", Modifier.padding(top = 18.dp), TextAlign.Start)
     }
 }
 
 /** The address, and the code with the time it has left. */
 @Composable
-private fun Code(web: WebAccess, all: List<String>, port: Int) {
+private fun Code(web: WebAccess, all: List<String>, state: WebState) {
     val look = LocalLook.current
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
@@ -144,7 +165,15 @@ private fun Code(web: WebAccess, all: List<String>, port: Int) {
     }
     val code = Totp.code(web.seed(), Totp.turn(now))
     val left = Totp.left(now)
-    Address(all, port, "#$code") {
+    // The name first: it stays the same when the address changes.
+    val urls = (listOf(state.name).filter { it.isNotEmpty() } + all).map(state::url)
+    val wifi by produceState("") {
+        while (true) {
+            value = web.wifi
+            delay(5000)
+        }
+    }
+    Address(urls, "${state.url(all[0])}/#$code") {
         Row(Modifier.clearAndSetSemantics { contentDescription = "Code $code" }, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Text(code.take(3) + " " + code.drop(3), style = Type.result)
             Canvas(Modifier.size(30.dp)) {
@@ -155,6 +184,7 @@ private fun Code(web: WebAccess, all: List<String>, port: Int) {
             }
         }
         Text("Change dans $left s", style = Type.small, color = look.dim)
+        if (wifi.isNotEmpty()) Text(if ("2,4 GHz" in wifi) "$wifi. En 5 GHz, les envois seraient plus rapides." else wifi, style = Type.small, color = look.dim, textAlign = TextAlign.Center)
     }
 }
 
@@ -277,8 +307,81 @@ private fun Auto() {
     Soft("Éteint à la main, il ne se rallume qu’à la prochaine connexion. Sur Oppo, autorise aussi le démarrage automatique d’Explorer dans les réglages du téléphone.", Modifier.padding(top = 10.dp), TextAlign.Start)
 }
 
+/** The computers that are in, read again while the page is open. */
+@Composable
+internal fun seen(): List<Seen> {
+    val web = LocalActions.current.app.web
+    return produceState(emptyList<Seen>()) {
+        while (true) {
+            value = withContext(Dispatchers.Default) { web.seen() }
+            delay(1000)
+        }
+    }.value
+}
+
+/** No picture of the screen while a secret is on it. */
+@Composable
+private fun Discreet() {
+    val window = LocalActions.current.activity.window
+    DisposableEffect(Unit) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+@Composable
+private fun TextSheet() {
+    val actions = LocalActions.current
+    var text by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    SheetBody("Envoyer un texte au PC", "Il s’ouvre sur la page du PC, prêt à copier.") {
+        Column(Modifier.padding(vertical = 10.dp)) { Field(text, { text = it }, "Texte ou lien", Modifier.focusRequester(focus)) }
+        Flow {
+            PillButton("Envoyer", main = true) {
+                if (text.isNotEmpty()) {
+                    actions.app.web.offerText(text)
+                    actions.shell.closeSheet()
+                    actions.shell.say("Envoyé au PC")
+                }
+            }
+            PillButton("Coller") {
+                actions.activity.getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(actions.activity)?.let { text = it.toString() }
+            }
+            PillButton("Annuler", onClick = actions.shell::closeSheet)
+        }
+    }
+}
+
+@Composable
+private fun Print() {
+    val web = LocalActions.current.app.web
+    val print by produceState("") { value = withContext(Dispatchers.Default) { web.cert().print } }
+    SelectionContainer { Text(print, Modifier.fillMaxWidth().padding(vertical = 12.dp).clip(RoundedCornerShape(10.dp)).background(LocalLook.current.card).padding(14.dp), style = Type.small, textAlign = TextAlign.Center) }
+}
+
+@Composable
+private fun PrintSheet() {
+    val shell = LocalActions.current.shell
+    SheetBody("Empreinte du certificat", "Dans le navigateur du PC, le détail du certificat montre son empreinte SHA-256. Elle doit être la même que celle-ci.") {
+        Print()
+        PillButton("Fermer", main = true, onClick = shell::closeSheet)
+    }
+}
+
+@Composable
+private fun CertSheet() {
+    val shell = LocalActions.current.shell
+    SheetBody("Certificat sur un PC", "Il faut les droits administrateur du PC. Il ne vaut que pour ce téléphone, par son nom sindry.local.") {
+        Text("1. Sur la page du PC, menu, « Certificat du téléphone ».\n2. Ouvre le fichier reçu, puis « Installer un certificat ».\n3. Choisis « Ordinateur local », puis « Autorités de certification racines de confiance ».\n4. Compare l’empreinte avec celle-ci.", Modifier.padding(top = 8.dp), style = Type.body)
+        Print()
+        PillButton("Fermer", main = true, onClick = shell::closeSheet)
+    }
+}
+
 @Composable
 private fun WordSheet(then: () -> Unit) {
+    Discreet()
     val actions = LocalActions.current
     var word by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf("") }
@@ -303,6 +406,7 @@ private fun WordSheet(then: () -> Unit) {
 
 @Composable
 private fun MfaSheet() {
+    Discreet()
     val actions = LocalActions.current
     val web = actions.app.web
     val seed = remember { web.seed() }

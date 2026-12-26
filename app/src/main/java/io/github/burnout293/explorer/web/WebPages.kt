@@ -82,17 +82,22 @@ internal fun Power(on: Boolean, label: String, onClick: () -> Unit) {
     ) { Glyph(R.drawable.g_power, label, size = 38.dp, tint = if (on) look.onAccent else Color.White) }
 }
 
+/** The first address is the one to type; [scan] is behind the QR code. */
 @Composable
-internal fun Address(all: List<String>, port: Int, tail: String, content: @Composable () -> Unit) {
+internal fun Address(all: List<String>, scan: String, content: @Composable () -> Unit) {
     val look = LocalLook.current
     Column(
         Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(RoundedCornerShape(12.dp)).background(look.card).padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SelectionContainer { Text("http://${all[0]}:$port", style = Type.strong) }
-        Qr("http://${all[0]}:$port/$tail", "QR code de l’adresse")
+        SelectionContainer {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(all[0], style = Type.strong)
+                if (all.size > 1) Text("ou ${all.drop(1).joinToString(" ou ")}", Modifier.padding(top = 2.dp), style = Type.small, color = look.dim, textAlign = TextAlign.Center)
+            }
+        }
+        Qr(scan, "QR code de l’adresse")
         content()
-        if (all.size > 1) Text("Ou ${all.drop(1).joinToString(" ou ") { "http://$it:$port" }}", style = Type.small, color = look.dim, textAlign = TextAlign.Center)
     }
 }
 
@@ -120,7 +125,7 @@ fun GivePage() {
             else if (all?.isEmpty() == true) Soft(NO_WIFI)
             else if (all != null) {
                 Soft("L’autre téléphone scanne ce code, sur le même Wi-Fi que celui-ci.")
-                Address(all, state.port, "gift#${state.token}") {}
+                all.map { "http://$it:${state.port}" }.let { Address(it, "${it[0]}/gift#${state.token}") {} }
             }
         }
         if (gifts != null) {
@@ -129,6 +134,6 @@ fun GivePage() {
             gifts.forEach { Line(Kind.of(it.entry).glyph, it.entry.name, if (it.entry.dir) "Dossier, envoyé en zip" else Texts.size(it.entry.size), onClick = null) }
         }
         Line(R.drawable.g_plus, "Choisir des fichiers", "Sélectionne-les, puis Plus et Vers un téléphone") { actions.shell.open(Place(Storage.PHONE)) }
-        Soft("La page s’éteint seule après 15 min sans activité. Elle ne montre que les fichiers choisis ici.", Modifier.padding(top = 18.dp), TextAlign.Start)
+        Soft("La page s’éteint seule après 15 min sans activité. Elle ne montre que les fichiers choisis ici. Rien n’y est chiffré, pour que l’autre téléphone n’affiche aucun avertissement.", Modifier.padding(top = 18.dp), TextAlign.Start)
     }
 }

@@ -42,27 +42,3 @@ object Totp {
     /** What an authenticator app reads, by a link or a QR code. */
     fun link(seed: ByteArray) = "otpauth://totp/Sindry%20Explorer:Acc%C3%A8s%20PC?secret=${letters(seed)}&issuer=Sindry%20Explorer&algorithm=SHA1&digits=6&period=30"
 }
-
-/** Counts the wrong answers at one door, and closes it for a while. */
-class Guard(private val clock: () -> Long, private val most: Int, private val tooMany: () -> Unit = {}) {
-    private var wrong = 0
-    private var total = 0
-    private var closedUntil = 0L
-
-    @Synchronized
-    fun attempt(right: () -> Boolean): Boolean {
-        if (clock() < closedUntil) throw HttpError(429, "Trop d’essais. Attends 30 secondes.")
-        if (right()) {
-            wrong = 0
-            total = 0
-            return true
-        }
-        total++
-        if (++wrong >= 5) {
-            wrong = 0
-            closedUntil = clock() + 30_000
-            if (total >= most) tooMany()
-        }
-        return false
-    }
-}

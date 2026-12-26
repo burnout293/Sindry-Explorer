@@ -104,6 +104,7 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
                                     Page.Settings -> SettingsPage()
                                     Page.Net -> io.github.burnout293.explorer.net.NetPage()
                                     Page.Access -> io.github.burnout293.explorer.web.AccessPage()
+                                    Page.Devices -> io.github.burnout293.explorer.web.DevicesPage()
                                     Page.Give -> io.github.burnout293.explorer.web.GivePage()
                                     Page.Apps -> AppsPage()
                                     Page.Clean -> CleanPage()

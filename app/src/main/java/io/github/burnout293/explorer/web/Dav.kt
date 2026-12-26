@@ -10,17 +10,32 @@ import io.github.burnout293.explorer.files.Transfer
 import io.github.burnout293.explorer.files.Trouble
 import io.github.burnout293.explorer.files.deleteTree
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /** The files of the phone as a network drive, for the file explorer of Windows, macOS or Linux. */
-class Dav(private val site: Site, private val host: Host) {
-    private val nonce = Site.random()
+class Dav(private val site: Site, private val host: Host, private val clock: () -> Long) {
+    /** Questions put to the visitors: each answer to one is good once, so that a copied one opens nothing. */
+    private class Nonce(val until: Long) { val used = HashSet<Int>() }
+    private val nonces = ConcurrentHashMap<String, Nonce>()
+
+    private fun ask(stale: Boolean, request: Request): Response {
+        nonces.entries.removeIf { it.value.until < clock() }
+        // Somebody who only asks for questions must not fill the memory.
+        if (nonces.size > 500) nonces.clear()
+        val nonce = Site.random()
+        nonces[nonce] = Nonce(clock() + 5 * 60_000)
+        val digest = "Digest realm=\"$REALM\", nonce=\"$nonce\", algorithm=MD5, qop=\"auth\"" + if (stale) ", stale=true" else ""
+        // Basic sends the password itself: only inside an encrypted line.
+        return Response(401, null, 0, listOf("WWW-Authenticate" to digest) + if (request.secure) listOf("WWW-Authenticate" to "Basic realm=\"$REALM\", charset=\"UTF-8\"") else emptyList())
+    }
 
     /** Where a path leads: nowhere for the first level, which lists the drives. */
     private class Spot(val drive: Drive?, val path: String)
 
     fun answer(request: Request): Response {
         if (request.method == "OPTIONS") return Response(200, null, 0, listOf("DAV" to "1, 2", "MS-Author-Via" to "DAV", "Allow" to "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK"))
-        if (!signed(request)) return Response(401, null, 0, listOf("WWW-Authenticate" to "Digest realm=\"$REALM\", nonce=\"$nonce\", algorithm=MD5, qop=\"auth\"", "WWW-Authenticate" to "Basic realm=\"$REALM\", charset=\"UTF-8\""))
+        site.davCheck(request)
+        signed(request)?.let { stale -> return ask(stale, request) }
         val spot = spot(request.path)
         return when (request.method) {
             "PROPFIND" -> list(request, spot)
@@ -138,23 +153,31 @@ class Dav(private val site: Site, private val host: Host) {
         return Response(if (old == null || self) 201 else 204)
     }
 
-    /** Digest for Windows, which refuses to send a plain password without encryption; Basic for the others. */
-    private fun signed(request: Request): Boolean {
+    /** Null when it is well signed; true when only the question is too old. Digest for Windows, Basic for the others. */
+    private fun signed(request: Request): Boolean? {
+        fun attempt(right: (String) -> Boolean) = if (site.davAttempt(request, right)) null else false
         val given = request.header("authorization") ?: return false
         if (given.startsWith("Basic ", true)) {
+            if (!request.secure) return false
             val pair = try { String(java.util.Base64.getDecoder().decode(given.substring(6).trim())) } catch (_: IllegalArgumentException) { return false }
-            return site.davAttempt { Site.same(pair.substringAfter(':'), it) }
+            return attempt { Site.same(pair.substringAfter(':'), it) }
         }
         if (!given.startsWith("Digest ", true)) return false
         val parts = Regex("(\\w+)=(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+))").findAll(given.substring(7)).associate { it.groupValues[1].lowercase() to it.groupValues[2].ifEmpty { it.groupValues[3] } }
         // An answer to an older question: asked again, without counting a mistake.
-        if (parts["nonce"] != nonce) return false
+        val nonce = parts["nonce"].orEmpty()
+        val asked = nonces[nonce]?.takeIf { it.until > clock() } ?: return true
+        val turn = parts["nc"]?.toIntOrNull(16)
+        if (parts["qop"] != "auth" || turn == null) return false
+        // Signed for something else than what is asked.
+        val uri = parts["uri"].orEmpty()
+        if ((if ("://" in uri) "/" + uri.substringAfter("://").substringAfter('/', "") else uri).substringBefore('?').unescaped() != request.path) return false
+        synchronized(asked) { if (turn in asked.used) return true }
         val user = parts["username"].orEmpty().replace("\\\\", "\\")
         val b = md5("${request.method}:${parts["uri"]}")
-        return site.davAttempt { code ->
+        return attempt { code ->
             val a = md5("$user:$REALM:$code")
-            val wanted = if (parts["qop"] != null) md5("$a:$nonce:${parts["nc"]}:${parts["cnonce"]}:${parts["qop"]}:$b") else md5("$a:$nonce:$b")
-            Site.same(parts["response"].orEmpty(), wanted)
+            Site.same(parts["response"].orEmpty(), md5("$a:$nonce:${parts["nc"]}:${parts["cnonce"]}:auth:$b")) && synchronized(asked) { asked.used.add(turn) }
         }
     }
 

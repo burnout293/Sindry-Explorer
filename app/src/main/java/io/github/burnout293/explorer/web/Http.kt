@@ -20,8 +20,11 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
 
-class Request(val method: String, val path: String, val query: List<Pair<String, String>>, val rawPath: String, val headers: Map<String, String>, val body: InputStream, val from: String) {
+class Request(val method: String, val path: String, val query: List<Pair<String, String>>, val rawPath: String, val headers: Map<String, String>, val body: InputStream, val from: String, val secure: Boolean = false) {
     operator fun get(name: String): String? = query.firstOrNull { it.first == name }?.second
     fun all(name: String): List<String> = query.filter { it.first == name }.map { it.second }
     fun header(name: String): String? = headers[name.lowercase()]
@@ -31,9 +34,12 @@ class Request(val method: String, val path: String, val query: List<Pair<String,
     fun text(limit: Int = 1 shl 20): String {
         val bytes = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8192)
+        // Drop by drop, a few words could hold the line for hours.
+        val end = System.nanoTime() + 30_000_000_000
         while (true) {
             val n = body.read(buffer)
             if (n < 0) break
+            if (System.nanoTime() > end) throw HttpError(400)
             bytes.write(buffer, 0, n)
             if (bytes.size() > limit) throw HttpError(413)
         }
@@ -43,23 +49,28 @@ class Request(val method: String, val path: String, val query: List<Pair<String,
     fun cookie(name: String): String? = header("cookie")?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')
 }
 
-/** [length] is -1 when it is not known before the end. */
-class Response(val code: Int, val type: String? = null, val length: Long = 0, val headers: List<Pair<String, String>> = emptyList(), val write: (OutputStream) -> Unit = {})
+/** [length] is -1 when it is not known before the end; [bytes] is the whole answer, when it is short. */
+class Response(val code: Int, val type: String? = null, val length: Long = 0, val headers: List<Pair<String, String>> = emptyList(), val bytes: ByteArray? = null, val write: (OutputStream) -> Unit = {})
 
-class HttpError(val code: Int, text: String = "") : IOException(text)
+/** [wait] tells in how many seconds to come back; -1 for never. */
+class HttpError(val code: Int, text: String = "", val wait: Int = 0) : IOException(text)
 
 fun text(code: Int, text: String, type: String = "text/plain; charset=utf-8", headers: List<Pair<String, String>> = emptyList()): Response {
     val bytes = text.encodeToByteArray()
-    return Response(code, type, bytes.size.toLong(), headers) { it.write(bytes) }
+    return Response(code, type, bytes.size.toLong(), headers, bytes) { it.write(bytes) }
 }
 
 fun String.escaped(): String = URLEncoder.encode(this, "UTF-8").replace("+", "%20")
 fun String.unescaped(): String = try { URLDecoder.decode(replace("+", "%2B"), "UTF-8") } catch (_: IllegalArgumentException) { throw HttpError(400) }
 fun httpDate(time: Long): String = DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(time), ZoneOffset.UTC))
 
-/** A small web server: just what a browser and a network drive need, and nothing that listens when it is off. */
-class HttpServer(private val port: Int, private val answer: (Request) -> Response) : Closeable {
-    private val socket = ServerSocket()
+/**
+ * A small web server: just what a browser and a network drive need, and nothing that listens when it is off.
+ * With [tls] everything is encrypted. [allow] refuses a visitor by the way they come.
+ */
+class HttpServer(private val port: Int, private val tls: SSLContext? = null, private val allow: (Socket) -> Boolean = { true }, private val answer: (Request) -> Response) : Closeable {
+    private val socket: ServerSocket = tls?.serverSocketFactory?.createServerSocket() ?: ServerSocket()
+    private val crowd = ConcurrentHashMap<String, AtomicInteger>()
     private val open = ConcurrentHashMap.newKeySet<Socket>()
     private val pool = ThreadPoolExecutor(2, 48, 30, TimeUnit.SECONDS, SynchronousQueue()) { run -> Thread(run, "web").apply { isDaemon = true } }
 
@@ -75,14 +86,24 @@ class HttpServer(private val port: Int, private val answer: (Request) -> Respons
             socket.bind(InetSocketAddress(0))
         }
         actual = socket.localPort
+        (socket as? SSLServerSocket)?.let { s -> s.enabledProtocols = s.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray() }
         Thread({
             while (!socket.isClosed) {
                 val client = try { socket.accept() } catch (_: IOException) { break }
+                // One device cannot take all the places.
+                val from = client.inetAddress.hostAddress.orEmpty()
+                val many = crowd.computeIfAbsent(from) { AtomicInteger() }
+                if (many.get() >= PER_DEVICE || !allow(client)) {
+                    runCatching { client.close() }
+                    continue
+                }
+                many.incrementAndGet()
                 try {
                     open += client
                     pool.execute { serve(client) }
                 } catch (_: java.util.concurrent.RejectedExecutionException) {
                     // More visitors than a phone can serve.
+                    many.decrementAndGet()
                     open -= client
                     client.close()
                 }
@@ -105,20 +126,27 @@ class HttpServer(private val port: Int, private val answer: (Request) -> Respons
             while (!client.isClosed) if (!one(client, input, output)) break
         } catch (_: IOException) {
             // The other side left.
+        } catch (_: RuntimeException) {
+            // Whatever a visitor sends, only their own line may suffer.
         } finally {
+            crowd[client.inetAddress.hostAddress.orEmpty()]?.decrementAndGet()
             open -= client
             runCatching { client.close() }
         }
     }
 
-    private fun line(input: InputStream, room: IntArray): String? {
+    /** What the headers of one request may take: characters, and time from the first one. */
+    private class Room(var left: Int, var end: Long = 0)
+
+    private fun line(input: InputStream, room: Room): String? {
         val bytes = java.io.ByteArrayOutputStream(128)
         while (true) {
             val b = input.read()
             if (b < 0) return if (bytes.size() == 0) null else throw EOFException()
+            if (room.end == 0L) room.end = System.nanoTime() + 20_000_000_000 else if (room.left and 63 == 0 && System.nanoTime() > room.end) throw EOFException()
             if (b == '\n'.code) break
             if (b != '\r'.code) bytes.write(b)
-            if (--room[0] < 0) throw HttpError(431)
+            if (--room.left < 0) throw HttpError(431)
         }
         return bytes.toString("UTF-8")
     }
@@ -128,7 +156,7 @@ class HttpServer(private val port: Int, private val answer: (Request) -> Respons
         val body: Body
         val request: Request
         try {
-            val room = intArrayOf(64 * 1024)
+            val room = Room(64 * 1024)
             val first = line(input, room) ?: return false
             if (first.isEmpty()) return true
             val parts = first.split(' ')
@@ -154,7 +182,7 @@ class HttpServer(private val port: Int, private val answer: (Request) -> Respons
             if (target.startsWith("http://")) target = "/" + target.substringAfter("://").substringAfter('/', "")
             val raw = target.substringBefore('?')
             val query = target.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.map { it.substringBefore('=').unescaped() to it.substringAfter('=', "").unescaped() }
-            request = Request(parts[0], raw.unescaped(), query, raw, headers, body, client.inetAddress.hostAddress.orEmpty())
+            request = Request(parts[0], raw.unescaped(), query, raw, headers, body, client.inetAddress.hostAddress.orEmpty(), tls != null)
         } catch (e: HttpError) {
             send(output, text(e.code, e.message.orEmpty()), false, false)
             return false
@@ -163,6 +191,8 @@ class HttpServer(private val port: Int, private val answer: (Request) -> Respons
             answer(request)
         } catch (e: HttpError) {
             text(e.code, e.message.orEmpty())
+        } catch (_: RuntimeException) {
+            text(500, "")
         }
         // What was not read of the request would be taken for the next one.
         val clean = body.drain()
@@ -203,7 +233,7 @@ class HttpServer(private val port: Int, private val answer: (Request) -> Respons
         /** Reads the rest when it is small; false when it is not worth it. */
         fun drain(): Boolean {
             val buffer = ByteArray(8192)
-            var left = 256 * 1024
+            var left = 5 * 1024 * 1024
             try {
                 while (left > 0) {
                     val n = read(buffer)
@@ -235,7 +265,7 @@ class HttpServer(private val port: Int, private val answer: (Request) -> Respons
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             if (ended) return -1
             if (left == 0L) {
-                val room = intArrayOf(8192)
+                val room = Room(8192)
                 if (!first) line(input, room)
                 first = false
                 left = line(input, room)?.substringBefore(';')?.trim()?.toLongOrNull(16)?.takeIf { it >= 0 } ?: throw EOFException()
@@ -275,10 +305,11 @@ class HttpServer(private val port: Int, private val answer: (Request) -> Respons
     }
 
     private companion object {
+        const val PER_DEVICE = 24
         val END = "\r\n".encodeToByteArray()
         val REASONS = mapOf(
             200 to "OK", 201 to "Created", 204 to "No Content", 206 to "Partial Content", 207 to "Multi-Status", 302 to "Found", 304 to "Not Modified", 400 to "Bad Request", 401 to "Unauthorized",
-            403 to "Forbidden", 404 to "Not Found", 405 to "Method Not Allowed", 409 to "Conflict", 412 to "Precondition Failed", 413 to "Content Too Large", 416 to "Range Not Satisfiable", 429 to "Too Many Requests",
+            403 to "Forbidden", 404 to "Not Found", 405 to "Method Not Allowed", 409 to "Conflict", 412 to "Precondition Failed", 413 to "Content Too Large", 422 to "Unprocessable Content", 307 to "Temporary Redirect", 416 to "Range Not Satisfiable", 429 to "Too Many Requests",
             431 to "Request Header Fields Too Large", 500 to "Internal Server Error", 507 to "Insufficient Storage",
         )
     }

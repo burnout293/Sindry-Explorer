@@ -57,6 +57,17 @@ private class TestHost(private val all: List<Drive>) : Host {
     override fun known(mark: String) = kept.containsKey(mark)
     override fun keep(mark: String, name: String) { kept[mark] = name }
     override fun forget(mark: String) { kept -= mark }
+    val banned: MutableList<Who> = java.util.Collections.synchronizedList(mutableListOf())
+    val told: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+    val waiting: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    override fun blocked(who: Who) = banned.any { it.from == who.from || (who.mark.isNotEmpty() && it.mark == who.mark) }
+    override fun block(who: Who) { banned += who; told += "blocked" }
+    override fun paused(who: Who) { told += "paused" }
+    override fun came(who: Who) { told += "came ${who.name}" }
+    override fun clip(text: String) { told += text }
+    override fun pending(drive: Drive, path: String, on: Boolean) { if (on) waiting += path else waiting -= path }
+    @Volatile var cert: Cert? = null
+    override fun certificate() = cert?.certificate?.encoded
 }
 
 /** The server as a browser, a network drive or an intruder meets it. */
@@ -87,7 +98,7 @@ class WebTest {
 
     private fun ask(method: String, path: String, body: ByteArray? = null, headers: Map<String, String> = mapOf("X-Explorer" to "1")): Got {
         val b = Builder().url("http://127.0.0.1:${server.actual}$path").method(method, if (method in setOf("GET", "HEAD")) null else (body ?: ByteArray(0)).toRequestBody())
-        if (key.isNotEmpty()) b.header("Cookie", "explorer=$key")
+        if (key.isNotEmpty()) b.header("Cookie", "explorer=$key; partage=$key")
         headers.forEach { (k, v) -> b.header(k, v) }
         return http.newCall(b.build()).execute().use { Got(it.code, it.body.bytes(), it.headers) }
     }
@@ -120,16 +131,258 @@ class WebTest {
     private fun login(code: String, word: String = "", keep: Boolean = false) = post("/api/login", """{"code":"$code","word":"$word","keep":$keep}""")
     private fun wrong() = generateSequence(0) { it + 1 }.map { "%06d".format(it) }.first { c -> (-1L..1L).none { Totp.code(site.seed, Totp.turn(now) + it) == c } }
 
-    @Test fun wrong_codes_close_the_door_then_turn_everything_off() {
-        var siege = 0
-        site.onSiege = { siege++ }
-        repeat(4) {
-            repeat(5) { assertEquals(401, login(wrong()).code) }
-            assertEquals(429, login(site.code).code)
-            now += 31_000
-        }
-        assertEquals(1, siege)
+    @Test fun five_wrong_codes_wait_and_ten_block_the_device() {
+        repeat(4) { assertTrue("Encore ${4 - it} essai" in login(wrong()).also { got -> assertEquals(401, got.code) }.text) }
+        val fifth = login(wrong())
+        assertEquals(429, fifth.code)
+        assertTrue(fifth.text, "\"wait\":300" in fifth.text)
+        assertEquals("even the right code waits", 429, login(site.code).code)
+        assertTrue("\"wait\":" in ask("GET", "/api/door").text)
+        now += 301_000
+        repeat(4) { assertEquals(401, login(wrong()).code) }
+        assertEquals(listOf("paused"), host.told)
+        assertTrue("\"blocked\":true" in login(wrong()).text)
+        now += 86_400_000
+        assertEquals(403, login(site.code).code)
+        assertTrue("\"blocked\":true" in ask("GET", "/api/door").text)
+        // The owner forgives.
+        host.banned.clear()
         assertEquals(200, login(site.code).code)
+    }
+
+    @Test fun the_right_code_forgets_the_mistakes() {
+        repeat(3) {
+            repeat(4) { assertEquals(401, login(wrong()).code) }
+            assertEquals(200, login(site.code).code)
+            now += 60_000
+        }
+        assertTrue(host.banned.isEmpty())
+    }
+
+    @Test fun a_blocked_browser_is_known_at_another_address() {
+        val gate = Gate { now }
+        val mark = "m".repeat(64)
+        repeat(4) { gate.attempt("page", Who("10.0.0.1", mark, ""), host) { false } }
+        assertTrue(runCatching { gate.attempt("page", Who("10.0.0.2", mark, ""), host) { false } }.isFailure)
+        // Another device is not punished.
+        assertNull(gate.attempt("page", Who("10.0.0.3", "", ""), host) { true })
+        gate.forgive("10.0.0.2", mark)
+        assertNull(gate.attempt("page", Who("10.0.0.2", mark, ""), host) { true })
+        // Many addresses at once: everyone waits.
+        repeat(29) { gate.attempt("page", Who("10.0.1.$it", "", ""), host) { false } }
+        assertTrue(runCatching { gate.attempt("page", Who("10.0.1.99", "", ""), host) { false } }.isFailure)
+        assertTrue(runCatching { gate.attempt("page", Who("10.0.2.1", "", ""), host) { true } }.isFailure)
+    }
+
+    @Test fun mistakes_of_others_do_not_shut_out_who_is_in() {
+        enter()
+        host.banned += Who("127.0.0.1", "", "")
+        assertEquals(200, ask("GET", "/api/state").code)
+    }
+
+    @Test fun computers_are_seen_sent_out_and_forgotten_in_time() {
+        enter()
+        val one = site.seen().single()
+        assertEquals("127.0.0.1", one.who.from)
+        assertTrue(host.told.single().startsWith("came"))
+        site.cut(one.mark)
+        assertEquals(401, ask("GET", "/api/state").code)
+        now += 30_000
+        enter()
+        now += 11 * 3_600_000L
+        assertEquals(200, ask("GET", "/api/state").code)
+        now += 2 * 3_600_000L
+        assertEquals(401, ask("GET", "/api/state").code)
+        assertTrue(site.seen().isEmpty())
+        site.remember = true
+        key = login(site.code, keep = true).headers["Set-Cookie"]!!.substringAfter("explorer=").substringBefore(';')
+        ask("GET", "/api/state")
+        assertTrue(site.seen().single().known)
+        site.cut(site.seen().single().mark)
+        assertEquals(401, ask("GET", "/api/state").code)
+    }
+
+    private fun up(path: String, size: Int, u: String = "") = Regex("\"id\":\"(\\w+)\"").find(post("/api/up", """{"d":"phone","p":"$path","s":$size,"t":1700000000000,"u":"$u"}""").text)!!.groupValues[1]
+    private fun print(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun piece(id: String, at: Int, bytes: ByteArray, print: String = print(bytes)) = ask("PUT", "/up/piece?id=$id&at=$at&h=$print", bytes).code
+
+    @Test fun a_big_file_comes_in_checked_pieces() {
+        enter()
+        val all = ByteArray(9_000_000) { (it * 7 + it / 1000).toByte() }
+        val cuts = listOf(0, 4_194_304, 8_388_608, all.size)
+        val pieces = cuts.zipWithNext { a, b -> a to all.copyOfRange(a, b) }
+        val id = up("gros/film.bin", all.size, "u1")
+        assertEquals("asked twice, opened once", id, up("gros/film.bin", all.size, "u1"))
+        assertEquals("damaged", 422, piece(id, 0, pieces[0].second.copyOf().also { it[5]++ }, print(pieces[0].second)))
+        assertEquals(409, ask("POST", "/up/end?id=$id").code)
+        // The second one arrives first, and waits.
+        val early = java.util.concurrent.CompletableFuture.supplyAsync { piece(id, pieces[1].first, pieces[1].second) }
+        Thread.sleep(200)
+        assertFalse(early.isDone)
+        assertEquals(200, piece(id, 0, pieces[0].second))
+        assertEquals(200, early.get())
+        assertEquals("the answer was lost: sent again", 200, piece(id, 0, pieces[0].second))
+        assertEquals(200, piece(id, pieces[2].first, pieces[2].second))
+        assertFalse(root.resolve("gros/film.bin").exists())
+        assertEquals(1, host.waiting.size)
+        val end = ask("POST", "/up/end?id=$id")
+        assertEquals(end.text, 200, end.code)
+        assertEquals("the same end, not another file", end.text, ask("POST", "/up/end?id=$id").text)
+        assertArrayEquals(all, root.resolve("gros/film.bin").readBytes())
+        assertEquals(1_700_000_000_000, root.resolve("gros/film.bin").lastModified())
+        assertEquals(listOf("film.bin"), root.resolve("gros").list()!!.toList())
+        assertTrue(host.waiting.isEmpty())
+    }
+
+    @Test fun pieces_left_or_refused_leave_nothing() {
+        enter()
+        val id = up("a.bin", 5_000_000)
+        assertEquals(200, piece(id, 0, ByteArray(1000)))
+        assertEquals(200, ask("POST", "/up/drop?id=$id").code)
+        assertEquals(404, piece(id, 1000, ByteArray(1000)))
+        up("b.bin", 5_000_000)
+        assertEquals(400, piece(up("c.bin", 5_000_000), 4_999_999, ByteArray(1000)))
+        site.shut()
+        assertEquals(emptyList<String>(), root.list()!!.toList())
+        site.full = true
+        site.readOnly = true
+        now += 60_000
+        enter()
+        assertEquals(403, post("/api/up", """{"d":"phone","p":"d.bin","s":5}""").code)
+    }
+
+    @Test fun a_small_file_is_checked_and_sent_once() {
+        enter()
+        val bytes = "bonjour".encodeToByteArray()
+        assertEquals(422, ask("PUT", "/upload?d=phone&p=a.txt&h=${print(byteArrayOf(1))}", bytes).code)
+        assertEquals(emptyList<String>(), root.list()!!.toList())
+        repeat(2) { assertEquals(200, ask("PUT", "/upload?d=phone&p=a.txt&clash=BOTH&u=x1&h=${print(bytes)}", bytes).code) }
+        assertEquals(listOf("a.txt"), root.list()!!.toList())
+        assertTrue(print(bytes) in post("/api/hash", """{"d":"phone","p":"a.txt"}""").text)
+    }
+
+    @Test fun strange_questions_get_an_answer() {
+        for (body in listOf("x", "[]", """{"code":{}}""", """{"token":[]}""", "", "[".repeat(4000), """{"code":null}""")) assertTrue(body.take(20), post("/api/login", body).code in 400..429)
+        host.banned.clear()
+        now += 86_400_000
+        enter()
+        root.resolve("a.txt").writeText("abc")
+        for (range in listOf("bytes=99999999999999999999-", "bytes=-99999999999999999999", "bytes=0-99999999999999999999", "bytes=-")) assertTrue(range, ask("GET", "/file?d=phone&p=a.txt", headers = mapOf("Range" to range)).code in setOf(200, 206, 416))
+        for (path in listOf("/api/delete", "/api/transfer", "/api/mkdir", "/api/up", "/api/zip", "/api/bin/erase")) for (body in listOf("[]", """{"d":[],"ps":{}}""", """{"d":"phone","ps":"a.txt"}""", "zz")) assertTrue("$path $body", post(path, body).code in 200..499)
+        assertEquals("abc", root.resolve("a.txt").readText())
+    }
+
+    @Test fun one_device_cannot_take_every_place() {
+        val all = List(40) { Socket("127.0.0.1", server.actual) }
+        Thread.sleep(300)
+        val left = all.count { s -> s.soTimeout = 50; try { s.getInputStream().read() == -1 } catch (_: java.net.SocketTimeoutException) { false } catch (_: java.io.IOException) { true } }
+        all.forEach { it.close() }
+        assertEquals(16, left)
+        Thread.sleep(200)
+        assertEquals(200, ask("GET", "/").code)
+    }
+
+    @Test fun a_changed_file_is_not_resumed_nor_overwritten() {
+        enter()
+        root.resolve("a.txt").writeText("un\n")
+        val tag = ask("GET", "/file?d=phone&p=a.txt").headers["ETag"]!!
+        assertEquals(206, ask("GET", "/file?d=phone&p=a.txt", headers = mapOf("Range" to "bytes=1-", "If-Range" to tag)).code)
+        val v = Regex("\"v\":\"([^\"]+)\"").find(ask("GET", "/text?d=phone&p=a.txt").text)!!.groupValues[1]
+        root.resolve("a.txt").writeText("changé\n")
+        assertEquals(200, ask("GET", "/file?d=phone&p=a.txt", headers = mapOf("Range" to "bytes=1-", "If-Range" to tag)).code)
+        assertEquals(412, ask("PUT", "/text?d=phone&p=a.txt&v=$v", "deux".encodeToByteArray()).code)
+        assertEquals("changé\n", root.resolve("a.txt").readText())
+        assertEquals(200, ask("PUT", "/text?d=phone&p=a.txt&copy=1", "deux".encodeToByteArray()).code)
+        assertEquals("deux", root.resolve("a (2).txt").readText())
+        assertEquals(200, ask("PUT", "/text?d=phone&p=a.txt", "trois".encodeToByteArray()).code)
+        assertEquals("trois", root.resolve("a.txt").readText())
+    }
+
+    @Test fun texts_go_both_ways() {
+        enter()
+        assertEquals(200, post("/api/clip", """{"text":"du PC"}""").code)
+        assertTrue("du PC" in host.told)
+        site.offerText("du téléphone")
+        assertTrue("\"clip\":1" in ask("GET", "/api/state").text)
+        assertTrue("du téléphone" in ask("GET", "/api/clip").text)
+        key = ""
+        assertEquals(401, ask("GET", "/api/clip").code)
+    }
+
+    @Test fun known_things_do_not_travel_again() {
+        val first = ask("GET", "/web/app.js")
+        assertEquals(304, ask("GET", "/web/app.js", headers = mapOf("If-None-Match" to first.headers["ETag"]!!)).code)
+    }
+
+    @Test fun everything_is_encrypted_with_the_certificate_of_the_phone() {
+        val cert = Cert.make(LocalName.NAMES, listOf(java.net.InetAddress.getByName("127.0.0.1")))
+        host.cert = Cert.read(cert.certificate.encoded, cert.key.encoded)
+        cert.certificate.verify(cert.certificate.publicKey)
+        assertEquals(32 * 3 - 1, cert.print.length)
+        assertEquals(-1, cert.certificate.basicConstraints)
+        val trust = object : javax.net.ssl.X509TrustManager {
+            override fun getAcceptedIssuers() = arrayOf(cert.certificate)
+            override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, type: String) = Unit
+            override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, type: String) { if (chain[0] != cert.certificate) throw java.security.cert.CertificateException() }
+        }
+        val client = http.newBuilder().sslSocketFactory(javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }.socketFactory, trust).followRedirects(false).proxy(java.net.Proxy.NO_PROXY)
+            .dns { listOf(java.net.InetAddress.getByName("127.0.0.1")) }.build()
+        HttpServer(0, cert.context()) { site.answer(it) }.use { safe ->
+            safe.start()
+            site.safePort = safe.actual
+            fun go(url: String, cookie: String = "", body: String? = null, more: Map<String, String> = emptyMap()) = client.newCall(Builder().url(url).header("X-Explorer", "1").header("Cookie", cookie).apply { more.forEach { (k, v) -> header(k, v) } }.method(if (body == null) "GET" else "POST", body?.toByteArray()?.toRequestBody()).build()).execute().use { Got(it.code, it.body.bytes(), it.headers) }
+            for (name in listOf("127.0.0.1", "sindry.local")) assertEquals(name, 200, go("https://$name:${safe.actual}/").code)
+            assertEquals(403, go("https://sindry-9.local:${safe.actual}/".replace("sindry-9.local", "127.0.0.1"), more = mapOf("Host" to "autre.local")).code)
+            // Without encryption, the page only shows the way.
+            val plain = go("http://127.0.0.1:${server.actual}/")
+            assertEquals(307, plain.code)
+            assertEquals("https://127.0.0.1:${safe.actual}/", plain.headers["Location"])
+            assertEquals(403, post("/api/login", """{"code":"${site.code}"}""").code)
+            val got = go("https://127.0.0.1:${safe.actual}/api/login", body = """{"code":"${site.code}"}""")
+            val cookie = got.headers["Set-Cookie"]!!
+            assertTrue(cookie, "Secure" in cookie)
+            val own = cookie.substringBefore(';')
+            assertEquals(200, go("https://127.0.0.1:${safe.actual}/api/state", own).code)
+            assertEquals(307, go("http://127.0.0.1:${server.actual}/api/state", own).code)
+            assertArrayEquals(cert.certificate.encoded, go("https://127.0.0.1:${safe.actual}/certificat", own).bytes)
+            // The network drive: Basic only here, nothing at all without encryption.
+            site.dav = true
+            site.word = "mot de passe du lecteur"
+            val basic = mapOf("Authorization" to okhttp3.Credentials.basic("moi", site.word))
+            root.resolve("a.txt").writeText("x")
+            assertEquals("x", go("https://127.0.0.1:${safe.actual}/dav/Stockage%20interne/a.txt", more = basic).text)
+            assertEquals(307, go("http://127.0.0.1:${server.actual}/dav/Stockage%20interne/a.txt", more = basic).code)
+            site.safePort = 0
+            assertEquals(401, go("http://127.0.0.1:${server.actual}/dav/Stockage%20interne/a.txt", more = basic).code)
+        }
+    }
+
+    @Test fun a_copied_signature_opens_nothing() {
+        site.dav = true
+        site.word = "mot de passe du lecteur"
+        root.resolve("a.txt").writeText("x")
+        val path = "/dav/Stockage%20interne/a.txt"
+        fun md5(s: String) = java.security.MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        fun sign(nonce: String, nc: String, uri: String = path) = "Digest username=\"moi\", realm=\"Sindry Explorer\", nonce=\"$nonce\", uri=\"$uri\", qop=auth, nc=$nc, cnonce=\"c\", response=\"${md5("${md5("moi:Sindry Explorer:${site.word}")}:$nonce:$nc:c:auth:${md5("GET:$uri")}")}\""
+        val ask = ask("GET", path).headers["WWW-Authenticate"]!!
+        assertFalse("Basic" in ask)
+        val nonce = ask.substringAfter("nonce=\"").substringBefore('"')
+        fun go(auth: String) = ask("GET", path, headers = mapOf("Authorization" to auth))
+        assertEquals(200, go(sign(nonce, "00000001")).code)
+        assertEquals("copied", 401, go(sign(nonce, "00000001")).code)
+        assertEquals("in disorder", 200, go(sign(nonce, "00000003")).code)
+        assertEquals(200, go(sign(nonce, "00000002")).code)
+        assertEquals("for another file", 401, go(sign(nonce, "00000004", "/dav/")).code)
+        now += 6 * 60_000
+        val late = go(sign(nonce, "00000005"))
+        assertTrue("stale=true" in late.headers["WWW-Authenticate"]!!)
+        // The drive follows the same rules, by its own count.
+        val fresh = late.headers["WWW-Authenticate"]!!.substringAfter("nonce=\"").substringBefore('"')
+        fun faux(n: Int) = go(sign(fresh, "%08x".format(n)).replace("response=\"", "response=\"0"))
+        repeat(4) { assertEquals(401, faux(it + 1).code) }
+        assertEquals(429, faux(5).code)
+        assertEquals(429, go(sign(fresh, "00000009")).code)
+        assertEquals(200, login(site.code, site.word).code)
     }
 
     @Test fun a_code_is_good_for_one_use_and_a_short_time() {
@@ -249,8 +502,40 @@ class WebTest {
         assertEquals(0, ask("GET", "/file?d=phone&p=vide.txt", headers = mapOf("Range" to "bytes=0-")).bytes.size)
         assertEquals(404, ask("GET", "/file?d=phone&p=rien").code)
         val names = mutableMapOf<String, Int>()
-        ZipInputStream(ask("GET", "/zip?d=phone&p=dos%20sier&p=vide.txt").bytes.inputStream()).use { zip -> while (true) { val e = zip.nextEntry ?: break; names[e.name] = zip.readBytes().size } }
+        ZipInputStream(ask("GET", "/zip?d=phone&p=dos%20sier&p=vide.txt").also { assertEquals(it.bytes.size, it.headers["Content-Length"]!!.toInt()) }.bytes.inputStream()).use { zip -> while (true) { val e = zip.nextEntry ?: break; names[e.name] = zip.readBytes().size } }
         assertEquals(mapOf("dos sier/" to 0, "dos sier/été #1.bin" to 700_000, "vide.txt" to 0), names)
+    }
+
+    @Test fun archives_are_whole_for_other_tools() {
+        enter()
+        root.resolve("d/sous").mkdirs()
+        val sizes = listOf(0, 1, 65534, 65535, 65536, 131070, 200_001)
+        sizes.forEach { root.resolve("d/sous/é $it.bin").writeBytes(ByteArray(it) { i -> (i * 13).toByte() }) }
+        root.resolve("seul.txt").writeText("x")
+        val id = Regex("\"id\":\"(\\w+)\"").find(post("/api/zip", """{"d":"phone","ps":["d","seul.txt"]}""").text)!!.groupValues[1]
+        val got = ask("GET", "/zip?id=$id")
+        assertEquals(got.bytes.size, got.headers["Content-Length"]!!.toInt())
+        val file = folder.root.resolve("a.zip").apply { writeBytes(got.bytes) }
+        java.util.zip.ZipFile(file).use { zip -> sizes.forEach { n -> assertEquals(n, zip.getInputStream(zip.getEntry("d/sous/é $n.bin")).readBytes().size) } }
+        val check = try { ProcessBuilder("python3", "-I", "-c", "import zipfile,sys;z=zipfile.ZipFile(sys.argv[1]);print(z.testzip(),len(z.namelist()))", file.path).start().inputStream.readBytes().decodeToString().trim() } catch (_: java.io.IOException) { "None 10" }
+        assertEquals("None ${sizes.size + 3}", check)
+        key = ""
+        assertEquals(401, ask("GET", "/zip?id=$id").code)
+    }
+
+    /** More than 4 GB, counted but not written on the disk. */
+    @Test fun a_huge_archive_has_the_length_it_says() {
+        val zeros = { object : java.io.InputStream() { override fun read() = 0; override fun read(b: ByteArray, off: Int, len: Int) = len } }
+        val zip = Zipper(listOf(Packed("gros.bin", false, 4_400_000_000, 0, zeros), Packed("après.bin", false, 10, 0, zeros)))
+        var size = 0L
+        val tail = java.io.ByteArrayOutputStream()
+        zip.write(object : java.io.OutputStream() {
+            override fun write(b: Int) { size++ }
+            override fun write(b: ByteArray, off: Int, len: Int) { size += len; if (size > 4_400_335_800) tail.write(b, off, len) }
+        })
+        assertEquals(zip.length, size)
+        // The end record of the wide format is there.
+        assertTrue(tail.toByteArray().toList().windowed(4).any { it == listOf<Byte>(0x50, 0x4b, 6, 6) })
     }
 
     @Test fun a_page_from_the_phone_is_never_run() {
@@ -360,7 +645,7 @@ class WebTest {
         assertEquals(401, post("/api/login", """{"code":"${site.code}"}""").code)
         assertEquals(401, post("/api/login", """{"token":"faux"}""").code)
         val got = post("/api/login", """{"token":"${site.token}"}""")
-        key = got.headers["Set-Cookie"]!!.substringAfter("explorer=").substringBefore(';')
+        key = got.headers["Set-Cookie"]!!.substringAfter("partage=").substringBefore(';')
         assertEquals("cadeau", ask("GET", "/gift/file?i=0").text)
         assertEquals(404, ask("GET", "/gift/file?i=1").code)
         assertEquals(401, ask("GET", "/file?d=phone&p=prive.txt").code)
@@ -376,7 +661,10 @@ class WebTest {
     @Test fun the_network_drive_works() {
         site.dav = true
         site.word = "mot de passe du lecteur"
-        val dav = DavDrive(Server("t", Protocol.DAV, "Test", "127.0.0.1", server.actual, "moi", "", "dav", false, ""), site.word)
+        val cert = Cert.make(LocalName.NAMES, emptyList())
+        val safe = HttpServer(0, cert.context()) { site.answer(it) }
+        safe.start()
+        val dav = DavDrive(Server("t", Protocol.DAV, "Test", "127.0.0.1", safe.actual, "moi", "", "dav", true, io.github.burnout293.explorer.net.Trust.of(cert.certificate.encoded)), site.word)
         assertEquals(setOf("Stockage interne", "Clé USB"), dav.list("").map { it.name }.toSet())
         dav.makeDir("Stockage interne/dos sier")
         dav.write("Stockage interne/dos sier/été & (b).txt").use { it.write("bonjour".encodeToByteArray()) }
@@ -390,6 +678,7 @@ class WebTest {
         site.readOnly = true
         assertTrue(runCatching { dav.makeDir("Stockage interne/non") }.isFailure)
         dav.close()
+        safe.close()
     }
 
     /** Copies with curl's Digest answer, as Windows signs. */
@@ -418,8 +707,11 @@ class WebTest {
         val dir = System.getenv("WEB_DEMO")?.let(::File)
         assumeTrue(dir != null)
         val phone = LocalDrive("phone", "Stockage interne", dir!!.resolve("phone"), hasBin = true)
-        val site = Site(TestHost(listOf(phone, LocalDrive("usb", "Clé USB", dir.resolve("usb"), hasBin = true))))
+        val host = TestHost(listOf(phone, LocalDrive("usb", "Clé USB", dir.resolve("usb"), hasBin = true)))
+        val site = Site(host)
         site.gifts = listOf("Download/Film.mp4", "DCIM/Camera/Photo 1.jpg", "Documents").mapNotNull { p -> phone.stat(p)?.let { Gift(phone, p, it) } }
+        val cert = Cert.make(LocalName.NAMES, listOf(java.net.InetAddress.getByName("127.0.0.1")))
+        val safe = HttpServer(18443, cert.context()) { site.answer(it) }.also { it.start() }
         HttpServer(18080) { site.answer(it) }.use {
             it.start()
             site.remember = true
@@ -427,8 +719,13 @@ class WebTest {
                 site.readOnly = dir.resolve("readonly").exists()
                 site.word = dir.resolve("word").takeIf { f -> f.exists() }?.readText().orEmpty()
                 dir.resolve("code").writeText("${site.code} ${site.token} ${it.actual}")
+                site.safePort = if (dir.resolve("https").exists()) safe.actual else 0
+                dir.resolve("texte").takeIf { f -> f.exists() }?.let { f -> site.offerText(f.readText()); f.delete() }
+                dir.resolve("etat").writeText((host.told + "bloqués ${host.banned.size}").joinToString("\n"))
+                if (dir.resolve("libre").delete()) host.banned.clear()
                 Thread.sleep(500)
              }
+             safe.close()
         }
     }
 }

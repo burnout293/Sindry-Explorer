@@ -6,6 +6,7 @@ import io.github.burnout293.explorer.files.Drive
 import io.github.burnout293.explorer.files.Entry
 import io.github.burnout293.explorer.files.FilesException
 import io.github.burnout293.explorer.files.Kind
+import io.github.burnout293.explorer.files.LocalDrive
 import io.github.burnout293.explorer.files.Paths
 import io.github.burnout293.explorer.files.Report
 import io.github.burnout293.explorer.files.TextFile
@@ -24,9 +25,6 @@ import java.security.SecureRandom
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.zip.Deflater
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonObject
@@ -41,7 +39,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
 /** What the site needs from the app around it. */
-interface Host {
+interface Host : Blocks {
     fun drives(): List<Drive>
     fun start(title: String, work: (Job) -> Report): Job
 
@@ -66,7 +64,25 @@ interface Host {
     fun known(mark: String): Boolean
     fun keep(mark: String, name: String)
     fun forget(mark: String)
+
+    /** Someone typed the right code. */
+    fun came(who: Who) = Unit
+
+    /** A text from the computer, for the clipboard of the phone. */
+    fun clip(text: String) = Unit
+
+    /** A file being received starts or ends: what the end of the app would leave behind is erased later. */
+    fun pending(drive: Drive, path: String, on: Boolean) = Unit
+
+    /** "Wi-Fi 5 GHz, 866 Mbit/s", or nothing. */
+    val wifi: String get() = ""
+
+    /** The certificate to install on a computer; null without encryption. */
+    fun certificate(): ByteArray? = null
 }
+
+/** A computer that is in. [mark] names it without giving its key. */
+class Seen(val mark: String, val who: Who, val since: Long, val last: Long, val known: Boolean)
 
 /** Files offered to another phone, which sees nothing else. */
 class Gift(val drive: Drive, val path: String, val entry: Entry)
@@ -75,7 +91,7 @@ class Gift(val drive: Drive, val path: String, val entry: Entry)
  * The pages that a computer or another phone opens. Two kinds of visitors: the owner, who types the code shown
  * on the phone and sees the files; and a guest, who scanned a code and only sees what is offered.
  */
-class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile var gifts: List<Gift>? = null, private val clock: () -> Long = System::currentTimeMillis) {
+class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile var gifts: List<Gift>? = null, private val clock: () -> Long = System::currentTimeMillis, private val gate: Gate = Gate(clock)) {
     @Volatile var readOnly = false
     @Volatile var dav = false
 
@@ -91,64 +107,119 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
 
     /** Whether a computer may stay known, without typing anything for 30 days. */
     @Volatile var remember = false
-    private var lastTurn = -1L
 
-    /** Called when too many attempts must stop everything. */
-    var onSiege: () -> Unit = {}
-    private val pageGuard = Guard(clock, 20) { onSiege() }
-    private val davGuard = Guard(clock, Int.MAX_VALUE)
+    /** The port of the encrypted page; 0 when the owner chose to go without. */
+    @Volatile var safePort = 0
+
+    /** A text of the phone for the computer, and how many there have been. */
+    @Volatile private var clip = 0 to ""
+    fun offerText(text: String) { clip = clip.first + 1 to text }
     val code get() = Totp.code(seed, Totp.turn(clock()))
     val token = random()
 
     /** How many visitors have come in. */
     val visitors = AtomicInteger()
-    private val owners = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private class Session(val who: Who, val since: Long, @Volatile var last: Long)
+    private val owners = ConcurrentHashMap<String, Session>()
+
+    /** The known computers that came back, by mark. */
+    private val back = ConcurrentHashMap<String, Session>()
     private val guests = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private class Followed(val job: Job, val more: JsonObjectBuilder.() -> Unit)
     private val jobs = ConcurrentHashMap<Int, Followed>()
-    private val davSide = Dav(this, host)
+    private class Bundle(val name: String, val items: List<Gift>, val until: Long)
+    private val bundles = ConcurrentHashMap<String, Bundle>()
+    private val davSide = Dav(this, host, clock)
+    private val uploads = Uploads(host) { used = System.currentTimeMillis() }
 
-    /** The network drive counts its own mistakes: one saved with an old password must not shut the page. */
-    fun davAttempt(right: (String) -> Boolean): Boolean = davGuard.attempt { word.isNotEmpty() && right(word) }
+    /** The network drive counts its own mistakes, by the same rules. */
+    fun davAttempt(request: Request, right: (String) -> Boolean): Boolean = gate.attempt("dav", who(request), host) { word.isNotEmpty() && right(word) } == null
+    fun davCheck(request: Request) = gate.check("dav", who(request), host)
+
+    private fun who(request: Request) = Who(request.from, request.cookie(DEVICE).orEmpty().takeIf { it.length == 48 }?.let(::mark).orEmpty(), browser(request.header("user-agent").orEmpty()))
+
+    /** The computers that are in, the last seen first. */
+    fun seen(): List<Seen> {
+        expire()
+        val now = clock()
+        return (owners.map { (key, s) -> Seen(mark(key), s.who, s.since, s.last, false) } + back.filter { host.known(it.key) && now - it.value.last < 60_000 }.map { (mark, s) -> Seen(mark, s.who, s.since, s.last, true) }).sortedByDescending { it.last }
+    }
+
+    /** Sends one computer out. */
+    fun cut(mark: String) {
+        owners.keys.removeAll { mark(it) == mark }
+        back.remove(mark)
+        host.forget(mark)
+    }
+
+    private fun expire() = clock().let { now -> owners.values.removeAll { now - it.since > SESSION } }
+
+    fun tidy() = uploads.tidy()
 
     /** The code of now, or its neighbours: clocks differ a little, and typing takes time. Each one is good for one use. */
     @Synchronized
     private fun rightCode(typed: String): Boolean {
         val now = Totp.turn(clock())
-        val turn = (now - 1..now + 1).firstOrNull { it > lastTurn && same(typed, Totp.code(seed, it)) } ?: return false
-        lastTurn = turn
+        val turn = (now - 1..now + 1).firstOrNull { it > gate.lastTurn && same(typed, Totp.code(seed, it)) } ?: return false
+        gate.lastTurn = turn
         return true
     }
 
     /** Whoever was in must show again who they are, except the known computers. */
-    fun renew() = owners.clear()
+    fun renew() {
+        owners.clear()
+        back.clear()
+        bundles.clear()
+    }
 
     /** For good: a request already on its way must find nothing. */
     fun shut() {
         full = false
         gifts = null
         renew()
+        uploads.tidy(-1)
     }
 
     fun answer(request: Request): Response = try {
         guard(request)
-        val response = route(request)
-        Response(response.code, response.type, response.length, response.headers + SAFETY, response.write)
+        light(request, route(request))
     } catch (e: HttpError) {
-        text(e.code, buildJsonObject { put("error", e.message.orEmpty()) }.toString(), JSON, SAFETY)
+        text(e.code, buildJsonObject { put("error", e.message.orEmpty()); if (e.wait > 0) put("wait", e.wait) else if (e.wait < 0) put("blocked", true) }.toString(), JSON, SAFETY)
     } catch (e: IOException) {
         val trouble = e.trouble()
         text(status(trouble), buildJsonObject { put("error", if (e is FilesException) e.message else trouble.text) }.toString(), JSON, SAFETY)
+    } catch (_: IllegalArgumentException) {
+        // Not what the page would send: numbers where a list is expected, and the like.
+        text(400, "{\"error\":\"Demande incompréhensible\"}", JSON, SAFETY)
+    } catch (_: StackOverflowError) {
+        text(400, "{}", JSON, SAFETY)
+    }
+
+    /** Long lists travel packed; what the browser already has does not travel. */
+    private fun light(request: Request, response: Response): Response {
+        val headers = response.headers + SAFETY
+        val bytes = response.bytes
+        val tag = response.headers.firstOrNull { it.first == "ETag" }?.second
+        if (response.code == 200 && tag != null && request.header("if-none-match") == tag) return Response(304, null, 0, headers)
+        if (bytes == null || bytes.size < 1500 || request.header("accept-encoding")?.contains("gzip") != true || !Regex("json|javascript|css|html|svg").containsMatchIn(response.type.orEmpty())) return Response(response.code, response.type, response.length, headers, bytes, response.write)
+        val small = java.io.ByteArrayOutputStream().also { out -> java.util.zip.GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
+        return Response(response.code, response.type, small.size.toLong(), headers + ("Content-Encoding" to "gzip") + ("Vary" to "Accept-Encoding")) { it.write(small) }
     }
 
     /** A name instead of an address means that some web page is trying to reach the phone through the browser. */
     private fun guard(request: Request) {
         val name = request.header("host")?.substringBeforeLast(':', request.header("host")!!).orEmpty()
-        if (name != "localhost" && !Regex("[0-9.]+|\\[[0-9a-fA-F:.]+]").matches(name)) throw HttpError(403, "Ouvre l’adresse affichée sur le téléphone")
+        if (name.lowercase() !in LocalName.NAMES && name != "localhost" && !Regex("[0-9.]+|\\[[0-9a-fA-F:.]+]").matches(name)) throw HttpError(403, "Ouvre l’adresse affichée sur le téléphone")
     }
 
     private fun route(request: Request): Response {
         val path = request.path
+        if (full && safePort > 0 && !request.secure && !(path.startsWith("/web/") || path == "/gift" || path.startsWith("/gift/") || path == "/api/gift" || path == "/api/login")) {
+            // Without encryption, only what is for another phone.
+            if (request.method != "GET" && request.method != "HEAD") throw HttpError(403, "La connexion doit être chiffrée")
+            val name = request.header("host").orEmpty().let { it.substringBeforeLast(':', it) }
+            return Response(307, null, 0, listOf("Location" to "https://$name:$safePort/", "Cache-Control" to "no-store"))
+        }
         if (path == "/dav" || path.startsWith("/dav/")) {
             if (!dav || !full || word.isEmpty()) throw HttpError(404)
             return davSide.answer(request).also { used = System.currentTimeMillis() }
@@ -159,18 +230,48 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         if (path == "/gift") return page("gift.html")
         if (path.startsWith("/web/")) return page(path.removePrefix("/web/"))
         if (path.startsWith("/ruffle/")) return asset(path.removePrefix("/"))
-        if (path == "/api/door") return json { put("word", word.isNotEmpty()); put("remember", remember); put("wall", host.wall.takeIf { it in WALLS } ?: WALLS.first()) }
+        if (path == "/api/door") return door(request)
         if (path == "/api/login") return login(request)
         val key = request.cookie("explorer").orEmpty()
-        val owner = full && (key in owners || (remember && key.isNotEmpty() && host.known(mark(key))))
-        val guest = gifts != null && (key in guests || owner)
+        val owner = full && inside(key, request)
+        val guest = gifts != null && (request.cookie("partage").orEmpty() in guests || owner)
         // Browsers let other sites send simple forms, but never this header.
         if (request.method !in setOf("GET", "HEAD") && request.header("x-explorer") == null) throw HttpError(403)
         if (path != "/api/state") used = System.currentTimeMillis()
         if (guest) gift(request)?.let { return it }
+        // Pieces of files, for the owner and the guests: only who opened the way knows its name.
+        if (guest || owner) uploading(request)?.let { return it }
         if (!owner) throw HttpError(401, if (full) "Session fermée" else "L’accès PC est éteint")
         return owned(request)
     }
+
+    private fun inside(key: String, request: Request): Boolean {
+        if (key.isEmpty()) return false
+        expire()
+        val now = clock()
+        owners[key]?.let { it.last = now; return true }
+        if (!remember) return false
+        val mark = mark(key)
+        if (!host.known(mark)) return false
+        back.getOrPut(mark) { Session(who(request), now, now) }.last = now
+        return true
+    }
+
+    /** What the page must ask, and whether this device may try. */
+    private fun door(request: Request): Response {
+        val shut = try { gate.check("page", who(request), host); null } catch (e: HttpError) { e }
+        val answer = json {
+            put("word", word.isNotEmpty())
+            put("remember", remember)
+            put("wall", host.wall.takeIf { it in WALLS } ?: WALLS.first())
+            if (shut != null) { if (shut.wait > 0) put("wait", shut.wait) else put("blocked", true) }
+        }
+        // The mark by which a blocked browser is known again when its address changes.
+        return if (request.cookie(DEVICE) != null) answer else Response(200, answer.type, answer.length, answer.headers + cookie(request, DEVICE, random(), 365 * 86_400L), answer.bytes, answer.write)
+    }
+
+    private fun cookie(request: Request, name: String, value: String, seconds: Long = 0) =
+        "Set-Cookie" to "$name=$value; Path=/; HttpOnly; SameSite=Strict" + (if (request.secure) "; Secure" else "") + if (seconds > 0) "; Max-Age=$seconds" else ""
 
     private fun page(name: String): Response = asset("web/$name")
 
@@ -178,34 +279,40 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         if (".." in path) throw HttpError(404)
         val bytes = host.asset(path)?.use { it.readBytes() } ?: throw HttpError(404)
         val policy = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob: data:; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"
-        return Response(200, TYPES[path.substringAfterLast('.')] ?: "application/octet-stream", bytes.size.toLong(), listOf("Cache-Control" to if (path.startsWith("web/")) "no-cache" else "max-age=86400", "Content-Security-Policy" to policy)) { it.write(bytes) }
+        return Response(200, TYPES[path.substringAfterLast('.')] ?: "application/octet-stream", bytes.size.toLong(), listOf("Cache-Control" to if (path.startsWith("web/")) "no-cache" else "max-age=86400", "ETag" to "\"${mark(String(bytes, Charsets.ISO_8859_1)).take(24)}\"", "Content-Security-Policy" to policy), bytes) { it.write(bytes) }
     }
 
     private fun login(request: Request): Response {
         if (request.method != "POST" || request.header("x-explorer") == null) throw HttpError(403)
         val body = Json.parseToJsonElement(request.text(4096)).jsonObject
         val key = random()
-        var long = ""
+        val who = who(request)
+        var long = 0L
         val given = body["token"]?.jsonPrimitive?.content
         if (given != null) {
             if (gifts == null || !same(given, token)) throw HttpError(401, "Ce code n’est plus valable")
             guests += key
+            visitors.incrementAndGet()
+            used = System.currentTimeMillis()
+            return text(200, "{}", JSON, listOf(cookie(request, "partage", key)))
         } else {
             if (!full) throw HttpError(401, "L’accès PC est éteint")
+            if (safePort > 0 && !request.secure) throw HttpError(403, "La connexion doit être chiffrée")
             fun said(name: String) = body[name]?.jsonPrimitive?.content.orEmpty()
             val typed = said("code").filterNot { it.isWhitespace() }
             // The password first, so that a mistake in it does not use up the code.
-            if (!pageGuard.attempt { (word.isEmpty() || same(said("word"), word)) && rightCode(typed) }) {
-                throw HttpError(401, if (word.isEmpty()) "Code incorrect ou déjà utilisé. Attends le suivant." else "Code ou mot de passe incorrect. Un code ne sert qu’une fois.")
-            }
+            val left = gate.attempt("page", who, host) { (word.isEmpty() || same(said("word"), word)) && rightCode(typed) }
+            if (left != null) throw HttpError(401, (if (word.isEmpty()) "Code faux ou déjà utilisé. " else "Code ou mot de passe faux. ") + left)
             if (remember && said("keep") == "true") {
-                host.keep(mark(key), browser(request.header("user-agent").orEmpty()))
-                long = "; Max-Age=${KEPT / 1000}"
-            } else owners += key
+                host.keep(mark(key), who.name)
+                long = KEPT / 1000
+                back[mark(key)] = Session(who, clock(), clock())
+            } else owners[key] = Session(who, clock(), clock())
+            host.came(who)
         }
         visitors.incrementAndGet()
         used = System.currentTimeMillis()
-        return text(200, "{}", JSON, listOf("Set-Cookie" to "explorer=$key; Path=/; HttpOnly; SameSite=Strict$long"))
+        return text(200, "{}", JSON, listOf(cookie(request, "explorer", key, long)))
     }
 
     fun drive(id: String?): Drive = host.drives().firstOrNull { it.id == id } ?: throw FilesException(Trouble.OFFLINE)
@@ -223,9 +330,7 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         fun JsonObject.words(name: String) = this[name]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
         return when (request.method + " " + request.path) {
             "POST /api/logout" -> {
-                val key = request.cookie("explorer").orEmpty()
-                owners -= key
-                host.forget(mark(key))
+                cut(mark(request.cookie("explorer").orEmpty()))
                 json {}
             }
             "GET /api/state" -> json {
@@ -235,6 +340,9 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
                 put("dav", dav)
                 put("wall", host.wall)
                 put("photo", host.photo)
+                put("wifi", host.wifi)
+                put("safe", request.secure)
+                put("clip", clip.first)
                 putJsonArray("drives") {
                     host.drives().forEach { d -> addJsonObject { put("id", d.id); put("name", d.name); put("readOnly", d.readOnly); put("bin", d.hasBin) } }
                 }
@@ -260,7 +368,41 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
                 host.wall = name
                 json {}
             }
-            "GET /zip" -> zip(drive(request["d"]), request.all("p").map(::safe))
+            "GET /zip" -> request["id"]?.let { id -> bundles[id]?.let { zip(it.name, it.items) } ?: throw HttpError(404, "Ce téléchargement a expiré") } ?: zip(drive(request["d"]), request.all("p").map(::safe))
+            "POST /api/zip" -> {
+                // Asked first: an address could not hold the names of hundreds of files.
+                val drive = drive(body.word("d"))
+                val paths = body.words("ps").map(::safe).filter { it.isNotEmpty() }
+                val id = random()
+                bundles.values.removeAll { it.until < clock() }
+                bundles[id] = Bundle(bundleName(drive, paths), paths.map { Gift(drive, it, drive.stat(it) ?: throw FilesException(Trouble.MISSING)) }, clock() + 10 * 60_000)
+                json { put("id", id) }
+            }
+            "POST /api/hash" -> {
+                val drive = drive(body.word("d"))
+                val path = safe(body.word("p"))
+                val entry = drive.stat(path)?.takeIf { !it.dir } ?: throw FilesException(Trouble.MISSING)
+                var print = ""
+                follow(host.start("Empreinte de ${entry.name}") { job ->
+                    var read = 0L
+                    print = with(Uploads) { Uploads.print(drive, path, { used = System.currentTimeMillis() }) { n -> if (job.cancelled) throw java.util.concurrent.CancellationException(); read += n; job.show(io.github.burnout293.explorer.files.Progress(name = entry.name, bytes = entry.size, bytesDone = read)) }.hex() }
+                    Report(1, 0, emptyList())
+                }) { put("hash", print) }
+            }
+            "POST /api/up" -> {
+                val drive = drive(body.word("d"))
+                canWrite(drive)
+                begin(drive, safe(body.word("p")), clashOf(body.word("clash")), body)
+            }
+            "GET /api/clip" -> json { put("text", clip.second) }
+            "POST /api/clip" -> {
+                if (readOnly) throw HttpError(403, "Lecture seule : change-le sur le téléphone")
+                val text = body.word("text").orEmpty()
+                if (text.length > 100_000) throw HttpError(413, "Texte trop long")
+                host.clip(text)
+                json {}
+            }
+            "GET /certificat" -> (host.certificate() ?: throw HttpError(404)).let { b -> Response(200, "application/x-x509-ca-cert", b.size.toLong(), listOf("Content-Disposition" to "attachment; filename=\"sindry-explorer.cer\"")) { it.write(b) } }
             "GET /text" -> readText(drive(request["d"]), safe(request["p"]))
             "PUT /text" -> writeText(request, drive(request["d"]), safe(request["p"]))
             "PUT /upload" -> upload(request, drive(request["d"]), safe(request["p"]))
@@ -396,17 +538,19 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         // Only kinds that cannot run a script in the page are shown; everything else is a download.
         val type = if (shown) TYPES[entry.name.substringAfterLast('.').lowercase()] ?: "application/octet-stream" else "application/octet-stream"
         val headers = mutableListOf(
-            "Accept-Ranges" to "bytes", "Last-Modified" to httpDate(entry.time), "Cache-Control" to "private, no-cache",
+            "Accept-Ranges" to "bytes", "Last-Modified" to httpDate(entry.time), "ETag" to "\"${entry.size}-${entry.time}\"", "Cache-Control" to "private, no-cache",
             "Content-Disposition" to (if (shown) "inline" else "attachment") + "; filename*=UTF-8''" + entry.name.escaped(),
         )
         val size = entry.size
         if (size < 0) return Response(200, type, -1, headers) { out -> drive.read(path).use { it.copyTo(out, 128 * 1024) } }
-        val range = request.header("range")?.let { Regex("bytes=(\\d*)-(\\d*)").matchEntire(it.trim()) }
+        // The rest of a file that changed meanwhile would not match its beginning.
+        val same = request.header("if-range").let { it == null || it == "\"${entry.size}-${entry.time}\"" }
+        val range = request.header("range")?.takeIf { same }?.let { Regex("bytes=(\\d*)-(\\d*)").matchEntire(it.trim()) }
         var first = 0L
         var last = size - 1
         if (range != null && size > 0) {
             val (a, b) = range.destructured
-            if (a.isEmpty() && b.isNotEmpty()) first = (size - b.toLong()).coerceAtLeast(0) else if (a.isNotEmpty()) {
+            if (a.isEmpty() && b.isNotEmpty()) first = (size - (b.toLongOrNull() ?: size)).coerceAtLeast(0) else if (a.isNotEmpty()) {
                 first = a.toLongOrNull() ?: size
                 if (b.isNotEmpty()) last = minOf(last, b.toLongOrNull() ?: last)
             }
@@ -416,7 +560,7 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         val length = last - first + 1
         return Response(if (range != null && size > 0) 206 else 200, type, length, headers) { out ->
             drive.read(path, first).use { input ->
-                val buffer = ByteArray(128 * 1024)
+                val buffer = ByteArray(256 * 1024)
                 var left = length
                 while (left > 0) {
                     val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
@@ -429,112 +573,88 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         }
     }
 
-    /** Several files at once: made while it is sent, without anything stored on the phone. */
-    private fun zip(drive: Drive, paths: List<String>): Response {
-        val name = if (paths.size == 1) Paths.name(paths[0]) else Paths.name(Paths.parent(paths.firstOrNull() ?: throw HttpError(400))).ifEmpty { drive.name }
-        return zip(name, paths.map { Gift(drive, it, drive.stat(it) ?: throw FilesException(Trouble.MISSING)) })
-    }
+    private fun bundleName(drive: Drive, paths: List<String>) = if (paths.size == 1) Paths.name(paths[0]) else Paths.name(Paths.parent(paths.firstOrNull() ?: throw HttpError(400))).ifEmpty { drive.name }
 
-    private fun zip(name: String, items: List<Gift>): Response = Response(200, "application/zip", -1, listOf("Content-Disposition" to "attachment; filename*=UTF-8''" + "$name.zip".escaped())) { out ->
-        val zip = ZipOutputStream(object : OutputStream() {
-            override fun write(b: Int) = out.write(b)
-            override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); used = System.currentTimeMillis() }
-        }.buffered(64 * 1024))
+    private fun zip(drive: Drive, paths: List<String>): Response = zip(bundleName(drive, paths), paths.map { Gift(drive, it, drive.stat(it) ?: throw FilesException(Trouble.MISSING)) })
+
+    /** Several files at once: made while it is sent, without anything stored on the phone. */
+    private fun zip(name: String, items: List<Gift>): Response {
+        val all = mutableListOf<Packed>()
+        val lost = mutableListOf<String>()
         fun add(drive: Drive, path: String, entry: Entry, inside: String) {
-            val packed = Kind.of(entry) in setOf(Kind.IMAGE, Kind.VIDEO, Kind.AUDIO, Kind.ARCHIVE, Kind.APP)
-            zip.setLevel(if (packed) Deflater.NO_COMPRESSION else Deflater.BEST_SPEED)
-            zip.putNextEntry(ZipEntry(if (entry.dir) "$inside/" else inside).apply { if (entry.time > 0) time = entry.time })
-            if (!entry.dir) drive.read(path).use { it.copyTo(zip, 128 * 1024) }
-            zip.closeEntry()
+            // Tried now: once the archive has begun, a file that cannot be read would break it.
+            val near = drive is LocalDrive
+            if (!entry.dir && near && runCatching { drive.read(path).close() }.isFailure) lost += inside
+            else all += Packed(inside, entry.dir, if (entry.dir) 0 else entry.size, entry.time) { drive.read(path) }
         }
         for (gift in items) {
             add(gift.drive, gift.path, gift.entry, gift.entry.name)
             if (gift.entry.dir) gift.drive.walk(gift.path) { p, e -> add(gift.drive, p, e, gift.entry.name + p.removePrefix(gift.path)); true }
         }
-        zip.finish()
-        zip.flush()
+        if (lost.isNotEmpty()) {
+            val list = ("Android n’a pas laissé lire ces fichiers, absents de l’archive :\r\n" + lost.joinToString("\r\n")).encodeToByteArray()
+            all += Packed("Fichiers absents.txt", false, list.size.toLong(), clock()) { list.inputStream() }
+        }
+        val zipper = Zipper(all)
+        return Response(200, "application/zip", zipper.length, listOf("Content-Disposition" to "attachment; filename*=UTF-8''" + "$name.zip".escaped())) { out ->
+            zipper.write(object : OutputStream() {
+                override fun write(b: Int) = out.write(b)
+                override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); used = System.currentTimeMillis() }
+            })
+        }
     }
 
     private fun readText(drive: Drive, path: String): Response {
         val entry = drive.stat(path) ?: throw FilesException(Trouble.MISSING)
         if (entry.size > TEXT) throw HttpError(413, "Fichier trop gros pour être modifié ici")
         val text = TextFile.of(drive.read(path).use { it.readBytes() }) ?: throw HttpError(400, "Ce fichier ne contient pas du texte")
-        return json { put("text", text.text) }
+        return json { put("text", text.text); put("v", "${entry.size}-${entry.time}") }
     }
 
     private fun writeText(request: Request, drive: Drive, path: String): Response {
         canWrite(drive)
         val entry = drive.stat(path) ?: throw FilesException(Trouble.MISSING)
         if (entry.size > TEXT) throw HttpError(413)
+        // Written on the phone since the page read it: nothing is lost without asking.
+        val seen = request["v"]
+        if (seen != null && seen != "${entry.size}-${entry.time}") throw HttpError(412, "Ce fichier a changé sur le téléphone")
         val old = TextFile.of(drive.read(path).use { it.readBytes() }) ?: throw HttpError(400)
-        drive.replace(path, old.bytes(request.text(4 * TEXT)) ?: throw HttpError(400, "Un caractère n’existe pas dans l’encodage de ce fichier"))
-        host.changed(drive, listOf(path))
-        return json {}
+        val bytes = old.bytes(request.text(4 * TEXT)) ?: throw HttpError(400, "Un caractère n’existe pas dans l’encodage de ce fichier")
+        val target = if (request["copy"] == null) path else drive.list(Paths.parent(path)).mapTo(HashSet()) { it.name.lowercase() }.let { taken -> Paths.join(Paths.parent(path), Paths.free(Paths.name(path), false) { it.lowercase() in taken }) }
+        drive.replace(target, bytes)
+        host.changed(drive, listOf(target))
+        val now = drive.stat(target)
+        return json { put("name", Paths.name(target)); put("v", "${now?.size}-${now?.time}") }
     }
 
-    /** Receives a file: under a temporary name, then in its place once complete. */
+    private fun clashOf(name: String?) = name?.let { n -> Clash.entries.firstOrNull { it.name == n } }
+
     private fun upload(request: Request, drive: Drive, path: String): Response {
         canWrite(drive)
-        val clash = request["clash"]?.let { name -> Clash.entries.firstOrNull { it.name == name } }
-        val name = receive(request, drive, path, clash) ?: return json { put("skipped", true) }
-        return json { put("name", name) }
+        return text(200, uploads.once(request["u"]) { named(receive(request, drive, path, clashOf(request["clash"]), request["h"])) }, JSON)
     }
 
-    fun receive(request: Request, drive: Drive, path: String, clash: Clash?): String? {
-        val dir = Paths.parent(path)
-        Paths.parts(path).forEach { part -> Paths.problem(part)?.let { throw HttpError(400, it) } }
-        var made = ""
-        Paths.parts(dir).forEach {
-            made = Paths.join(made, it)
-            val there = drive.stat(made)
-            // Two files of one folder may arrive together.
-            if (there == null) try { drive.makeDir(made) } catch (e: IOException) { if (drive.stat(made)?.dir != true) throw e } else if (!there.dir) throw FilesException(Trouble.EXISTS)
+    private fun named(name: String?) = buildJsonObject { if (name == null) put("skipped", true) else put("name", name) }.toString()
+
+    fun receive(request: Request, drive: Drive, path: String, clash: Clash?, wanted: String? = null): String? = uploads.receive(request, drive, path, clash, wanted)
+
+    private fun begin(drive: Drive, path: String, clash: Clash?, body: JsonObject): Response {
+        fun number(name: String) = body[name]?.jsonPrimitive?.content?.toLongOrNull()
+        return text(200, uploads.once(body["u"]?.jsonPrimitive?.content) {
+            val id = uploads.begin(drive, path, clash, number("s")?.takeIf { it > 0 } ?: throw HttpError(400), number("t"))
+            buildJsonObject { if (id == null) put("skipped", true) else put("id", id) }.toString()
+        }, JSON)
+    }
+
+    private fun uploading(request: Request): Response? {
+        // What was started before the owner chose « read only » stops there.
+        fun open() { if (readOnly && gifts == null) throw HttpError(403, "Lecture seule : change-le sur le téléphone") }
+        return when (request.method + " " + request.path) {
+            "PUT /up/piece" -> { open(); uploads.piece(request, request["id"], request["at"]?.toLongOrNull() ?: throw HttpError(400), request["h"].orEmpty()); json {} }
+            "POST /up/end" -> { open(); val id = request["id"].orEmpty(); text(200, uploads.once("$id end") { named(uploads.end(id)) }, JSON) }
+            "POST /up/drop" -> { uploads.drop(request["id"]); json {} }
+            else -> null
         }
-        var target = path
-        val old = drive.stat(path)
-        if (old != null) when (clash) {
-            null -> throw FilesException(Trouble.EXISTS)
-            Clash.SKIP -> return null
-            Clash.REPLACE -> if (old.dir) throw FilesException(Trouble.EXISTS)
-            Clash.BOTH -> {
-                val taken = drive.list(dir).mapTo(HashSet()) { it.name.lowercase() }
-                target = Paths.join(dir, Paths.free(Paths.name(path), false) { it.lowercase() in taken })
-            }
-        }
-        val free = drive.space()?.free
-        if (free != null && request.length > free) throw FilesException(Trouble.FULL)
-        val temp = Paths.join(dir, Transfer.PART + java.lang.Long.toHexString(System.nanoTime()) + ".part")
-        try {
-            var size = 0L
-            val out = drive.write(temp, request.length)
-            var whole = false
-            try {
-                val buffer = ByteArray(256 * 1024)
-                while (true) {
-                    val n = request.body.read(buffer)
-                    if (n < 0) break
-                    out.write(buffer, 0, n)
-                    size += n
-                    used = System.currentTimeMillis()
-                }
-                whole = true
-            } finally {
-                if (whole) out.close() else runCatching { out.close() }
-            }
-            val written = drive.stat(temp) ?: throw FilesException(Trouble.FAILED)
-            if (written.size >= 0 && written.size != size) throw FilesException(Trouble.DIFFERENT)
-            request["t"]?.toLongOrNull()?.let { runCatching { drive.setTime(temp, it) } }
-            if (drive.stat(target) == null) drive.rename(temp, target) else {
-                // The replaced file can still be found in the bin.
-                if (drive.hasBin) Bin(drive).put(target) else drive.delete(target)
-                drive.rename(temp, target)
-            }
-        } catch (e: Throwable) {
-            runCatching { drive.delete(temp) }
-            throw e
-        }
-        host.changed(drive, listOf(target))
-        return Paths.name(target)
     }
 
     /** What a guest may ask. Null when it is a question for the owner. */
@@ -555,7 +675,11 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
             "PUT /gift/give" -> {
                 val drive = host.drives().first()
                 val name = Paths.name(safe(request["n"]))
-                json { put("name", receive(request, drive, "$RECEIVED/$name", Clash.BOTH)) }
+                text(200, uploads.once(request["u"]) { named(receive(request, drive, "$RECEIVED/$name", Clash.BOTH, request["h"])) }, JSON)
+            }
+            "POST /gift/up" -> {
+                val body = Json.parseToJsonElement(request.text(8192)).jsonObject
+                begin(host.drives().first(), "$RECEIVED/${Paths.name(safe(body["p"]?.jsonPrimitive?.content))}", Clash.BOTH, body)
             }
             else -> null
         }
@@ -574,6 +698,10 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
 
         /** How long a computer stays known. */
         const val KEPT = 30 * 86_400_000L
+
+        /** How long the others stay in without typing a code again. */
+        private const val SESSION = 12 * 3_600_000L
+        private const val DEVICE = "appareil"
 
         /** What is kept of a key: enough to know it again, not to use it. */
         fun mark(key: String) = java.security.MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray()).joinToString("") { "%02x".format(it) }

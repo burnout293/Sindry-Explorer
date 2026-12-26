@@ -42,6 +42,10 @@ enum class Stay(val label: String, val minutes: Int) { WIFI("Tant que ce Wi-Fi e
 @Serializable
 data class KnownPc(val mark: String, val name: String, val until: Long)
 
+/** A device that made too many mistakes; [mark] is the print of a mark left in its browser. */
+@Serializable
+data class BlockedPc(val from: String, val mark: String, val name: String, val since: Long)
+
 @Serializable
 data class PcConfig(
     val wall: String = "lagon",
@@ -57,4 +61,9 @@ data class PcConfig(
     val auto: Boolean = false,
     val wifis: List<String> = emptyList(),
     val stay: Stay = Stay.WIFI,
+    val https: Boolean = true,
+    val blocked: List<BlockedPc> = emptyList(),
+    /** The identity of the phone for encrypted pages: its certificate, and its key encrypted by the phone. */
+    val cert: String = "",
+    val certKey: String = "",
 )

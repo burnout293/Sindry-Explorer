@@ -25,19 +25,75 @@ async function api(path, body) {
   try { r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers: { 'X-Explorer': '1' }, body: body === undefined ? undefined : JSON.stringify(body) }); } catch { throw new Error('Le téléphone ne répond plus'); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/api/login') onClosed(data.error);
-  if (!r.ok) throw Object.assign(new Error(data.error || 'Erreur ' + r.status), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(data.error || 'Erreur ' + r.status), { status: r.status, wait: data.wait, blocked: data.blocked });
   return data;
 }
-// L'envoi d'un fichier, avec sa progression ; fetch ne sait pas la donner.
+// Une demande avec sa progression ; fetch ne sait pas la donner. Sans nouvelle depuis 25 s, la ligne est coupée.
 function put(url, body, onProgress, box = {}) {
   return new Promise((yes, no) => {
-    const x = box.xhr = new XMLHttpRequest();
+    const x = new XMLHttpRequest(), all = box.xhrs = box.xhrs || new Set(); all.add(x);
+    let timer; const alive = () => { clearTimeout(timer); timer = setTimeout(() => x.abort(), 25000); }, end = f => v => { clearTimeout(timer); all.delete(x); f(v); }, ok = end(yes), ko = end(no);
     x.open('PUT', url); x.setRequestHeader('X-Explorer', '1');
-    x.upload.onprogress = e => onProgress && onProgress(e.loaded);
-    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch { } x.status < 300 ? yes(d) : no(Object.assign(new Error(d.error || 'Erreur ' + x.status), { status: x.status })); };
-    x.onerror = () => no(new Error('Le téléphone ne répond plus')); x.onabort = () => no(new Error('Arrêté'));
-    x.send(body);
+    x.upload.onprogress = e => { alive(); if (onProgress) onProgress(e.loaded); };
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch { } x.status < 300 ? ok(d) : ko(Object.assign(new Error(d.error || 'Erreur ' + x.status), { status: x.status })); };
+    x.onerror = x.onabort = () => ko(new Error('Le téléphone ne répond plus'));
+    alive(); x.send(body);
   });
+}
+
+/* Envois : par morceaux, chacun avec son empreinte. Un morceau perdu ou abîmé repart seul. */
+const PIECE = 4 * 1024 * 1024, LANES = 3;
+const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
+const print = async b => window.crypto && crypto.subtle ? hex(await crypto.subtle.digest('SHA-256', b)) : slowPrint(b);
+// Sans HTTPS, les navigateurs ne prêtent pas leur calcul d'empreinte : il se fait à côté, sans figer la page.
+const helpers = [];
+function slowPrint(b) {
+  const h = helpers.length < LANES ? helpers[helpers.push({ w: new Worker('/web/print.js'), n: 0 }) - 1] : helpers.reduce((x, y) => y.n < x.n ? y : x); h.n++;
+  return new Promise((yes, no) => { const c = new MessageChannel(); c.port1.onmessage = e => { h.n--; c.port1.close(); yes(e.data); }; h.w.onerror = () => no(new Error('Ce navigateur ne sait pas vérifier les fichiers')); h.w.postMessage(b, [c.port2]); });
+}
+// Une coupure du Wi-Fi ne perd rien : la même demande repart, et le téléphone sait s'il l'a déjà faite.
+async function insist(box, ask) {
+  let since = 0, bad = 0;
+  for (;;) {
+    if (box.stop) throw new Error('Arrêté');
+    try { const r = await ask(); if (since) box.cut(false); return r; } catch (e) {
+      if (box.stop) throw new Error('Arrêté');
+      if ((e.status === 422 || e.status === 409 && box.lanes) && ++bad < 6) continue;
+      if (e.status) throw e;
+      since = since || Date.now(); if (Date.now() - since > 180000) throw Object.assign(new Error('Le téléphone ne répond plus'), { lost: true });
+      box.cut(true); await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+}
+// job : file, one(suite) pour l'adresse d'un petit fichier, many et body pour ouvrir un gros.
+async function sendOne(job, box, tick) {
+  const f = job.file, u = hex(crypto.getRandomValues(new Uint8Array(16)));
+  if (f.size <= PIECE) { const b = await f.arrayBuffer(), h = await print(b); return insist(box, () => put(job.one({ h, u }), b, n => tick(Math.min(n, f.size)), box)); }
+  const way = await insist(box, () => api(job.many, { ...job.body, s: f.size, t: f.lastModified, u })); if (way.skipped) return way;
+  const sent = {}, mine = Object.assign(Object.create(box), { lanes: true }); let next = 0, fail = null;
+  const lane = async () => {
+    while (!fail && next < f.size) {
+      const at = next, b0 = f.slice(at, next = Math.min(f.size, at + PIECE));
+      try { const b = await b0.arrayBuffer(), h = await print(b); await insist(mine, () => put('/up/piece' + Q({ id: way.id, at, h }), b, n => { sent[at] = Math.min(n, b.byteLength); tick(Object.values(sent).reduce((x, y) => x + y, 0)); }, box)); } catch (e) { fail = fail || e; }
+    }
+  };
+  await Promise.all([lane(), lane()]);
+  if (fail) { api('/up/drop' + Q({ id: way.id }), {}).catch(() => { }); throw fail; }
+  tick(f.size, true); return insist(box, () => api('/up/end' + Q({ id: way.id }), {}));
+}
+// Plusieurs fichiers ensemble. show(état) est appelé au plus dix fois par seconde.
+async function sendAll(jobs, box, show) {
+  const S = { sum: jobs.reduce((a, j) => a + j.file.size, 0) || 1, done: 0, sent: 0, bad: [], now: new Map(), speed: 0, cut: false, left: jobs.length }, seen = [];
+  let shown = 0, over = null; box.cut = on => { S.cut = on; paint(true); };
+  const paint = force => { const t = Date.now(); if (!force && t - shown < 100) return; shown = t; const all = S.done + [...S.now.values()].reduce((a, x) => a + x.n, 0); S.all = Math.min(all, S.sum); seen.push([t, all]); while (seen.length > 2 && t - seen[0][0] > 3000) seen.shift(); const d = t - seen[0][0]; S.speed = d > 400 ? Math.max(0, (all - seen[0][1]) / d * 1000) : 0; show(S); };
+  const queue = jobs.slice(), lane = async () => {
+    for (let j; !box.stop && !over && (j = queue.shift());) {
+      S.now.set(j, { n: 0, check: false }); paint(true);
+      try { const r = await sendOne(j, box, (n, check) => { S.now.set(j, { n, check: !!check }); paint(check); }); if (!r.skipped) S.sent++; } catch (e) { if (!box.stop) S.bad.push([j, e]); if (e.status === 507 || e.status === 401 || e.lost) over = e; }
+      S.now.delete(j); S.done += j.file.size; S.left--; paint(true);
+    }
+  };
+  await Promise.all(Array.from({ length: LANES }, lane)); return S;
 }
 function wear(s) {
   document.body.dataset.style = s.style;

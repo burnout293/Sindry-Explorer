@@ -1,14 +1,21 @@
 package io.github.burnout293.explorer.web
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.edit
 import io.github.burnout293.explorer.ExplorerApp
 import io.github.burnout293.explorer.R
+import io.github.burnout293.explorer.data.BlockedPc
 import io.github.burnout293.explorer.data.KnownPc
 import io.github.burnout293.explorer.data.LookStyle
 import io.github.burnout293.explorer.data.PcConfig
@@ -18,9 +25,12 @@ import io.github.burnout293.explorer.files.Entry
 import io.github.burnout293.explorer.files.FilesException
 import io.github.burnout293.explorer.files.Kind
 import io.github.burnout293.explorer.files.LocalDrive
+import io.github.burnout293.explorer.files.Paths
 import io.github.burnout293.explorer.files.Report
+import io.github.burnout293.explorer.files.Transfer
 import io.github.burnout293.explorer.files.Trouble
 import io.github.burnout293.explorer.jobs.Job
+import io.github.burnout293.explorer.net.Around
 import io.github.burnout293.explorer.system.Safe
 import io.github.burnout293.explorer.ui.Look
 import io.github.burnout293.explorer.ui.Pictures
@@ -28,6 +38,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
+import java.net.Socket
+import java.security.GeneralSecurityException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +55,12 @@ data class WebState(
     val full: Boolean = false,
     /** What another phone can take; null when that page is off. */
     val gifts: List<Gift>? = null,
+    /** Of the page for another phone, and of the PC page without encryption. */
     val port: Int = 0,
+    /** Of the encrypted page; 0 without one. */
+    val safePort: Int = 0,
+    /** The name that this phone answers to; empty without one. */
+    val name: String = "",
     val token: String = "",
     /** On because the phone is on a chosen Wi-Fi: it goes off when it leaves. */
     val home: Boolean = false,
@@ -50,6 +68,9 @@ data class WebState(
     val note: String? = null,
 ) {
     val on get() = full || gifts != null
+
+    /** Where the PC page is, by its address or name. */
+    fun url(host: String) = if (safePort > 0) "https://$host:$safePort" else "http://$host:$port"
 }
 
 /** Turns the pages for computers and other phones on and off. Nothing listens while both are off. */
@@ -58,6 +79,10 @@ class WebAccess(private val app: ExplorerApp) : Host {
     val state: StateFlow<WebState> = _state.asStateFlow()
     private var site: Site? = null
     private var server: HttpServer? = null
+    private var safe: HttpServer? = null
+    private var name: LocalName? = null
+    private val gate = Gate()
+    private val alerts = Alerts(app)
     private var seed: ByteArray? = null
     private var served = true
     private val pc get() = app.store.config.value.pc
@@ -72,15 +97,10 @@ class WebAccess(private val app: ExplorerApp) : Host {
     @Synchronized
     private fun open(): Site {
         site?.let { return it }
-        val made = Site(this, full = false)
-        val door = HttpServer(PORT) {
-            checkIdle()
-            asked = System.currentTimeMillis()
-            onAsk()
-            made.answer(it)
-        }
+        sweep()
+        val made = Site(this, full = false, gate = gate)
+        val door = HttpServer(PORT, null, ::welcome) { serve(made, it) }
         door.start()
-        made.onSiege = { stop("Trop de codes faux : l’accès s’est éteint.") }
         dress(made)
         site = made
         server = door
@@ -89,12 +109,69 @@ class WebAccess(private val app: ExplorerApp) : Host {
         return made
     }
 
+    private fun serve(site: Site, request: Request): Response {
+        checkIdle()
+        asked = System.currentTimeMillis()
+        onAsk()
+        return site.answer(request)
+    }
+
+    @Volatile private var own = 0L to emptySet<InetAddress>()
+
+    /** Only from the local networks of the phone, or from itself: never from the mobile network. */
+    private fun welcome(client: Socket): Boolean {
+        val here = client.localAddress
+        if (here.isLoopbackAddress || here in own.second) return true
+        // The Wi-Fi may have just given another address.
+        if (System.currentTimeMillis() - own.first > 2000) own = System.currentTimeMillis() to Around.own().toSet()
+        return here in own.second
+    }
+
+    @Synchronized
     fun openPc() {
         val site = open()
         site.renew()
+        if (pc.https && safe == null) {
+            val door = HttpServer(SAFE_PORT, cert().context(), ::welcome) { serve(site, it) }
+            door.start()
+            safe = door
+        }
+        site.safePort = safe?.actual ?: 0
         site.full = true
-        _state.value = _state.value.copy(full = true, home = app.arrival.home(), port = server!!.actual, token = site.token, note = null)
+        _state.value = _state.value.copy(full = true, home = app.arrival.home(), port = server!!.actual, safePort = site.safePort, token = site.token, note = null)
+        if (name == null) name = LocalName(Around::own) { found -> _state.value = _state.value.copy(name = found) }
     }
+
+    /** Encrypted or not: the page starts again, and whoever was in types the code again. */
+    fun https(on: Boolean) {
+        val was = _state.value
+        set { it.copy(https = on) }
+        if (!was.full) return
+        stop()
+        openPc()
+        if (was.home) _state.value = _state.value.copy(home = true)
+        was.gifts?.let(::offer)
+    }
+
+    private var made: Cert? = null
+
+    /** The identity of the phone, made once: browsers and computers know it again. */
+    @Synchronized
+    fun cert(): Cert = made ?: (stored() ?: freshCert()).also { made = it }
+
+    private fun stored(): Cert? = try {
+        val key = Safe.unlock(pc.certKey)
+        if (key.isEmpty()) null else Cert.read(Base64.decode(pc.cert, Base64.NO_WRAP), Base64.decode(key, Base64.NO_WRAP)).takeIf { it.certificate.notAfter.time > System.currentTimeMillis() }
+    } catch (e: GeneralSecurityException) {
+        Log.w("WebAccess", "Certificate made again", e)
+        null
+    }
+
+    private fun freshCert() = Cert.make(LocalName.NAMES, Around.own()).also { cert ->
+        app.store.edit { it.copy(pc = it.pc.copy(cert = Base64.encodeToString(cert.certificate.encoded, Base64.NO_WRAP), certKey = Safe.lock(Base64.encodeToString(cert.key.encoded, Base64.NO_WRAP)))) }
+    }
+
+    override fun certificate(): ByteArray? = if (_state.value.safePort > 0) cert().certificate.encoded else null
 
     fun offer(gifts: List<Gift>) {
         val site = open()
@@ -120,7 +197,12 @@ class WebAccess(private val app: ExplorerApp) : Host {
         if (_state.value.home) app.arrival.closed()
         site?.full = false
         site?.renew()
-        _state.value = _state.value.copy(full = false, home = false, note = note)
+        site?.safePort = 0
+        safe?.let { door -> Thread { door.close() }.start() }
+        safe = null
+        name?.close()
+        name = null
+        _state.value = _state.value.copy(full = false, home = false, note = note, safePort = 0, name = "")
         if (!_state.value.on) stop(note)
     }
 
@@ -176,6 +258,65 @@ class WebAccess(private val app: ExplorerApp) : Host {
         if (pc.known.any { it.mark == mark }) set { it.copy(known = it.known.filterNot { k -> k.mark == mark }) }
     }
 
+    override fun blocked(who: Who) = pc.blocked.any { it.from == who.from || (who.mark.isNotEmpty() && it.mark == who.mark) }
+
+    override fun block(who: Who) {
+        set { it.copy(blocked = (it.blocked.filterNot { b -> b.from == who.from } + BlockedPc(who.from, who.mark, who.name, System.currentTimeMillis())).takeLast(100)) }
+        alerts.tell(Alerts.BLOCKED, "Appareil bloqué", "10 codes faux depuis ${who.from} (${who.name}). Touche pour gérer.")
+    }
+
+    override fun paused(who: Who) = alerts.tell(Alerts.BLOCKED, "Appareil bloqué 5 minutes", "5 codes faux depuis ${who.from} (${who.name}).")
+
+    fun waiting() = gate.waiting()
+
+    fun forgive(from: String) {
+        val mark = pc.blocked.firstOrNull { it.from == from }?.mark.orEmpty()
+        set { it.copy(blocked = it.blocked.filterNot { b -> b.from == from }) }
+        gate.forgive(from, mark)
+    }
+
+    override fun came(who: Who) = alerts.tell(Alerts.CAME, "Nouveau PC connecté", "${who.name}, ${who.from}. Touche pour gérer.")
+
+    fun seen() = site?.takeIf { _state.value.full }?.seen().orEmpty()
+    fun cut(mark: String) { site?.cut(mark) }
+
+    /** Android lets any app fill the clipboard, but only the one on screen read it. */
+    override fun clip(text: String) {
+        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Accès PC", text))
+        alerts.tell(Alerts.TEXT, "Texte reçu du PC", "Il est prêt à coller.")
+    }
+
+    fun offerText(text: String) { site?.offerText(text) }
+
+    @Suppress("DEPRECATION") // Its replacement needs a callback that only lives while a page is open.
+    override val wifi: String get() {
+        val info = app.getSystemService(WifiManager::class.java).connectionInfo ?: return ""
+        if (info.linkSpeed <= 0 || info.frequency <= 0) return ""
+        return "Wi-Fi ${if (info.frequency < 3000) "2,4" else if (info.frequency < 5925) "5" else "6"} GHz, ${info.linkSpeed} Mbit/s"
+    }
+
+    // The files being received, written down so that a brutal end of the app leaves nothing behind.
+    private val notes by lazy { app.getSharedPreferences("envois", Context.MODE_PRIVATE) }
+
+    override fun pending(drive: Drive, path: String, on: Boolean) = notes.edit(commit = on) { if (on) putString("${drive.id}|$path", "") else remove("${drive.id}|$path") }
+
+    private fun sweep() {
+        val left = notes.all.keys.toList()
+        if (left.isNotEmpty()) Thread {
+            for (note in left) {
+                val path = note.substringAfter('|')
+                val drive = drives().firstOrNull { it.id == note.substringBefore('|') } ?: continue
+                val name = Paths.name(path)
+                if (name.startsWith(Transfer.PART) && name.endsWith(".part")) try {
+                    if (drive.stat(path)?.dir == false) drive.delete(path)
+                } catch (_: IOException) {
+                    continue
+                }
+                notes.edit { remove(note) }
+            }
+        }.start()
+    }
+
     override var wall: String
         get() = pc.wall
         set(value) = set { it.copy(wall = value) }
@@ -193,19 +334,24 @@ class WebAccess(private val app: ExplorerApp) : Host {
     @Synchronized
     fun stop(note: String? = null) {
         if (_state.value.home) app.arrival.closed()
-        val door = server
-        site?.shut()
+        val doors = listOfNotNull(server, safe)
+        val gone = site
+        name?.close()
+        name = null
         server = null
+        safe = null
         site = null
         _state.value = WebState(note = note)
         // Closing sockets is refused on the main thread.
-        if (door != null) Thread { door.close() }.start()
+        gone?.let { it.full = false; it.gifts = null; it.renew() }
+        if (doors.isNotEmpty()) Thread { gone?.shut(); doors.forEach { it.close() } }.start()
         AccessService.stop(app)
     }
 
     /** Called now and then: nobody must leave the door open for the night. */
     fun checkIdle() {
         val site = site ?: return
+        site.tidy()
         val now = _state.value
         val idle = System.currentTimeMillis() - site.used
         val most = if (now.full && now.home) pc.stay.minutes else 15
@@ -268,5 +414,6 @@ class WebAccess(private val app: ExplorerApp) : Host {
 
     private companion object {
         const val PORT = 8080
+        const val SAFE_PORT = 8443
     }
 }

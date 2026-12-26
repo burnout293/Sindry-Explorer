@@ -34,10 +34,14 @@ class AccessService : Service() {
     @Suppress("DEPRECATION")
     private val wifi by lazy { applicationContext.getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "explorer:web").apply { setReferenceCounted(false) } }
 
+    /** Without it, a sleeping phone does not hear who asks for its name. */
+    private val names by lazy { applicationContext.getSystemService(WifiManager::class.java).createMulticastLock("explorer:name").apply { setReferenceCounted(false) } }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        names.acquire()
         stayAwake()
         web.onAsk = ::stayAwake
         scope.launch {
@@ -73,6 +77,7 @@ class AccessService : Service() {
         web.onAsk = {}
         if (awake.isHeld) awake.release()
         if (wifi.isHeld) wifi.release()
+        names.release()
         super.onDestroy()
     }
 

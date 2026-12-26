@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- To answer to « sindry.local ». -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- Only asked when the PC page must turn on by itself on chosen Wi-Fi networks: Android ties their names to the location. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />

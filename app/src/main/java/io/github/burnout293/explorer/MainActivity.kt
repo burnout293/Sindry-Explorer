@@ -24,8 +24,10 @@ import androidx.annotation.RequiresApi
 import androidx.core.net.toUri
 import io.github.burnout293.explorer.tiles.Quick
 import io.github.burnout293.explorer.tiles.Wish
+import io.github.burnout293.explorer.ui.Page
 import io.github.burnout293.explorer.ui.Root
 import io.github.burnout293.explorer.ui.Shell
+import io.github.burnout293.explorer.web.Alerts
 import io.github.burnout293.explorer.web.Need
 import java.util.function.Consumer
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,6 +87,10 @@ class MainActivity : ComponentActivity() {
     private fun heed(intent: Intent): Boolean {
         // Coming back from the recent apps brings the old request again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        if (intent.action == Alerts.DEVICES) {
+            shell.turnTo(Page.Devices)
+            return false
+        }
         val asked = intent.getStringExtra(TICKET)?.let(app.tickets::take) ?: if (intent.action != TileService.ACTION_QS_TILE_PREFERENCES) null else {
             @Suppress("DEPRECATION")
             val tile = intent.getParcelableExtra<ComponentName>(Intent.EXTRA_COMPONENT_NAME)?.className
@@ -144,6 +150,17 @@ class MainActivity : ComponentActivity() {
 
     fun askNotifications() {
         if (Build.VERSION.SDK_INT >= 33) asker.launch(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS))
+    }
+
+    private var onProof: () -> Unit = {}
+    private val prover = registerForActivityResult(StartActivityForResult()) { if (it.resultCode == RESULT_OK) onProof() }
+
+    /** Asks for the finger or the code of the phone before something secret; at once on a phone without any lock. */
+    fun prove(then: () -> Unit) {
+        onProof = then
+        @Suppress("DEPRECATION")
+        val request = getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Sindry Explorer", "Pour voir ou changer la clé MFA et le mot de passe")
+        if (request == null) then() else prover.launch(request)
     }
 
     /** At once on a phone without any lock. */

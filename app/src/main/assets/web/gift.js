@@ -9,8 +9,9 @@ function draw() {
   $('give').onclick = () => $('pick').click();
 }
 $('pick').onchange = async e => {
-  const files = [...e.target.files]; e.target.value = ''; const sum = files.reduce((a, f) => a + f.size, 0) || 1; let done = 0;
-  try { for (const f of files) { await put('/gift/give' + Q({ n: f.name, t: f.lastModified }), f, n => { part = (done + n) / sum; note = `Envoi de ${f.name}`; draw(); }); done += f.size; } note = `${count(files.length)} sur ${G.name}, dans Download/Reçus`; } catch (x) { note = x.message; }
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  const S = await sendAll(files.map(f => ({ file: f, one: x => '/gift/give' + Q({ n: f.name, t: f.lastModified, ...x }), many: '/gift/up', body: { p: f.name } })), {}, s => { part = s.all / s.sum; note = s.cut ? 'Wi-Fi coupé, reprise automatique' : `${size(s.all)} sur ${size(s.sum)}${s.speed ? `, ${size(s.speed)}/s` : ''}`; draw(); });
+  note = S.bad.length ? `${S.bad[0][0].file.name} : ${S.bad[0][1].message}` : `${count(S.sent)} sur ${G.name}, dans Download/Reçus. Contenu vérifié.`;
   part = -1; draw();
 };
 onClosed = text => { box.innerHTML = `${APPICON}<h1>Partage terminé</h1><p class="p">${esc(text || '')} Demande un nouveau code sur l'autre téléphone.</p>`; };
