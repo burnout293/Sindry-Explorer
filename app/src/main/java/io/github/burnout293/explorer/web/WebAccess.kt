@@ -147,9 +147,8 @@ class WebAccess(private val app: ExplorerApp) : Host {
         val was = _state.value
         set { it.copy(https = on) }
         if (!was.full) return
-        stop()
+        stop(forNow = true)
         openPc()
-        if (was.home) _state.value = _state.value.copy(home = true)
         was.gifts?.let(::offer)
     }
 
@@ -332,8 +331,9 @@ class WebAccess(private val app: ExplorerApp) : Host {
     }
 
     @Synchronized
-    fun stop(note: String? = null) {
-        if (_state.value.home) app.arrival.closed()
+    fun stop(note: String? = null, forNow: Boolean = false) {
+        // Turned off on this Wi-Fi: it stays so until the next arrival.
+        if (_state.value.home && !forNow) app.arrival.closed()
         val doors = listOfNotNull(server, safe)
         val gone = site
         name?.close()
@@ -353,6 +353,7 @@ class WebAccess(private val app: ExplorerApp) : Host {
         val site = site ?: return
         site.tidy()
         val now = _state.value
+        if (now.home) app.arrival.recheck()
         val idle = System.currentTimeMillis() - site.used
         val most = if (now.full && now.home) pc.stay.minutes else 15
         if (most > 0 && idle > most * 60_000L) stop("Éteint après ${if (most < 60) "$most min" else "${most / 60} h"} sans activité.")

@@ -112,8 +112,13 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
     @Volatile var safePort = 0
 
     /** A text of the phone for the computer, and how many there have been. */
-    @Volatile private var clip = 0 to ""
-    fun offerText(text: String) { clip = clip.first + 1 to text }
+    /** When it was sent, by which a page knows that it has shown it already; and the text, forgotten after a while. */
+    @Volatile private var clip = 0L to ""
+    fun offerText(text: String) { clip = maxOf(clock(), clip.first + 1) to text }
+    private fun clip(): Pair<Long, String> {
+        if (clip.first < clock() - CLIP) clip = 0L to ""
+        return clip
+    }
     val code get() = Totp.code(seed, Totp.turn(clock()))
     val token = random()
 
@@ -342,7 +347,7 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
                 put("photo", host.photo)
                 put("wifi", host.wifi)
                 put("safe", request.secure)
-                put("clip", clip.first)
+                put("clip", clip().first)
                 putJsonArray("drives") {
                     host.drives().forEach { d -> addJsonObject { put("id", d.id); put("name", d.name); put("readOnly", d.readOnly); put("bin", d.hasBin) } }
                 }
@@ -394,7 +399,7 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
                 canWrite(drive)
                 begin(drive, safe(body.word("p")), clashOf(body.word("clash")), body)
             }
-            "GET /api/clip" -> json { put("text", clip.second) }
+            "GET /api/clip" -> json { put("text", clip().second) }
             "POST /api/clip" -> {
                 if (readOnly) throw HttpError(403, "Lecture seule : change-le sur le téléphone")
                 val text = body.word("text").orEmpty()
@@ -701,6 +706,7 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
 
         /** How long the others stay in without typing a code again. */
         private const val SESSION = 12 * 3_600_000L
+        private const val CLIP = 5 * 60_000L
         private const val DEVICE = "appareil"
 
         /** What is kept of a key: enough to know it again, not to use it. */

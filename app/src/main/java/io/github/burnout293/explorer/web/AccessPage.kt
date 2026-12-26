@@ -102,8 +102,9 @@ fun AccessPage() {
             }
         }
         if (state.full) Flow(Modifier.padding(bottom = 4.dp)) { PillButton("Envoyer un texte au PC", glyph = R.drawable.g_send) { actions.shell.sheet { TextSheet() } } }
-        val here = seen()
-        val blocked = pc.blocked.size + web.waiting().count { w -> pc.blocked.none { it.from == w.from } }
+        val people = people()
+        val here = people.here
+        val blocked = pc.blocked.size + people.waiting.count { w -> pc.blocked.none { it.from == w.from } }
         Heading("Appareils")
         Line(
             R.drawable.g_monitor, when (here.size) { 0 -> "Aucun PC connecté"; 1 -> "1 connecté"; else -> "${here.size} connectés" },
@@ -116,7 +117,7 @@ fun AccessPage() {
         Heading("Sécurité")
         SwitchLine("Connexion chiffrée (HTTPS)", pc.https) { on ->
             if (on) actions.quietly({ web.https(true) }) {} else actions.shell.sheet {
-                ConfirmSheet("Passer en HTTP ?", "Tes fichiers, ton code et ton mot de passe passeront en clair : quelqu’un sur le même Wi-Fi pourrait les lire.", "Passer en HTTP") { actions.quietly({ web.https(false) }) {} }
+                ConfirmSheet("Passer en HTTP ?", "Tes fichiers, ton code et ton mot de passe passeront en clair : quelqu’un sur le même Wi-Fi pourrait les lire.", "Passer en HTTP") { actions.shell.closeSheet(); actions.quietly({ web.https(false) }) {} }
             }
         }
         Soft(if (pc.https) "À la première visite, le navigateur prévient qu’il ne connaît pas ce téléphone : c’est normal, continue." else "Désactivée : tout ce qui passe peut être lu sur le Wi-Fi.", align = TextAlign.Start)
@@ -129,7 +130,7 @@ fun AccessPage() {
             secret {
                 actions.shell.sheet {
                     if (on) WordSheet {}
-                    else ConfirmSheet("Retirer le mot de passe ?", "Le code suffira sur la page web, et le lecteur réseau de Windows s’éteint.", "Retirer") { web.word("") }
+                    else ConfirmSheet("Retirer le mot de passe ?", "Le code suffira sur la page web, et le lecteur réseau de Windows s’éteint.", "Retirer") { actions.shell.closeSheet(); web.word("") }
                 }
             }
         }
@@ -307,13 +308,16 @@ private fun Auto() {
     Soft("Éteint à la main, il ne se rallume qu’à la prochaine connexion. Sur Oppo, autorise aussi le démarrage automatique d’Explorer dans les réglages du téléphone.", Modifier.padding(top = 10.dp), TextAlign.Start)
 }
 
-/** The computers that are in, read again while the page is open. */
+/** Who is in, and who must wait. Never equal to another, so that the times on the page move on. */
+internal class People(val here: List<Seen> = emptyList(), val waiting: List<Gate.Pause> = emptyList())
+
+/** Read again each second while the page is open. */
 @Composable
-internal fun seen(): List<Seen> {
+internal fun people(): People {
     val web = LocalActions.current.app.web
-    return produceState(emptyList<Seen>()) {
+    return produceState(People()) {
         while (true) {
-            value = withContext(Dispatchers.Default) { web.seen() }
+            value = withContext(Dispatchers.Default) { People(web.seen(), web.waiting()) }
             delay(1000)
         }
     }.value
@@ -427,7 +431,7 @@ private fun MfaSheet() {
                 }
             }
             PillButton("Nouvelle clé") {
-                actions.shell.sheet { ConfirmSheet("Changer de clé ?", "L’ancienne ne donnera plus de bons codes dans ton appli MFA, et tous les PC devront s’identifier de nouveau.", "Changer") { web.renewSeed() } }
+                actions.shell.sheet { ConfirmSheet("Changer de clé ?", "L’ancienne ne donnera plus de bons codes dans ton appli MFA, et tous les PC devront s’identifier de nouveau.", "Changer") { actions.shell.closeSheet(); web.renewSeed() } }
             }
             PillButton("Fermer", onClick = actions.shell::closeSheet)
         }

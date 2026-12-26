@@ -44,7 +44,8 @@ L'appli n'a ni service d'accessibilité, ni accès aux notifications.
 | Installer des applications | ouvrir un APK. Android redemande à chaque fois |
 | Voir les applications installées | la page *Applis*, et savoir si un APK sert encore |
 | Internet et réseau | Accès PC, réseau, cloud. Aucune statistique, aucune publicité |
-| Notifications | suivre et arrêter une copie ou l'Accès PC |
+| Notifications | suivre et arrêter une copie ou l'Accès PC, savoir qui se connecte |
+| Multidiffusion Wi-Fi | répondre au nom `sindry.local` |
 | Localisation, « Toujours autoriser » | lire le nom du Wi-Fi, auquel Android la rattache. Demandée seulement si l'allumage automatique est activé ; aucune position n'est lue |
 | Batterie sans restriction | allumer l'accès quand l'appli est fermée. Même condition |
 | Démarrage avec le téléphone | reprendre l'allumage automatique après un redémarrage |
@@ -54,12 +55,13 @@ L'appli n'a ni service d'accessibilité, ni accès aux notifications.
 Le téléphone et le PC doivent être sur le même Wi-Fi.
 
 - **Code** : 6 chiffres, un nouveau toutes les 30 secondes (TOTP, RFC 6238), affiché dans l'appli et
-  dans une appli MFA si on y ajoute la clé. Il ne sert qu'une fois. Cinq erreurs bloquent l'entrée
-  30 secondes, vingt éteignent l'accès.
+  dans une appli MFA si on y ajoute la clé. Il ne sert qu'une fois. Cinq erreurs à la suite
+  bloquent l'appareil 5 minutes ; dix, jusqu'à ce qu'on le débloque dans *Appareils*. Il est reconnu à
+  son adresse IP et à une marque dans son navigateur, car Android cache les adresses MAC.
 - **Mot de passe fixe**, en option : demandé en plus du code. Il est aussi la seule clé du lecteur
   réseau de Windows, qui ne sait pas suivre un code.
-- **PC connu** : la case « Se souvenir de ce PC » évite de s'identifier pendant 30 jours. On oublie un
-  PC depuis le téléphone.
+- **PC connu** : la case « Se souvenir de ce PC » évite de s'identifier pendant 30 jours. Sans
+  elle, une session dure 12 heures au plus. *Appareils* montre qui est là, et permet de déconnecter.
 - **Fond** : Lagon, Braise, Dunes, ou une photo du téléphone. Les trois dessins viennent de formules,
   dans `outils/fonds.py`.
 - **Allumage automatique**, en option : sur les Wi-Fi choisis, et jusqu'à ce qu'on les quitte. Le nom
@@ -67,8 +69,23 @@ Le téléphone et le PC doivent être sur le même Wi-Fi.
 
 Hors des Wi-Fi choisis, l'accès s'éteint seul après 15 minutes sans activité.
 
-La page passe en `http`, donc **sans chiffrement** : à garder pour un réseau de confiance, pas pour
-le Wi-Fi d'un hôtel.
+### Chiffrement
+
+La page est en **HTTPS** sur `https://sindry.local:8443`, avec un certificat propre à chaque téléphone.
+Aucune autorité ne le connaît : le navigateur prévient à la première visite, et l'empreinte affichée
+dans l'appli permet de vérifier. Le port 8080 ne fait que renvoyer vers cette adresse. Une option revient
+au HTTP, où tout passe en clair. L'envoi par QR vers un autre téléphone reste en HTTP, limité aux
+fichiers choisis.
+
+Le **lecteur réseau de Windows** (`\\sindry.local@SSL@8443\dav`) refuse un certificat inconnu : il faut
+l'installer une fois par PC, depuis le menu de la page. Windows limite aussi ce lecteur à 50 Mo par
+fichier au départ ; la page web n'a pas de limite.
+
+### Envois
+
+Un gros fichier part en morceaux de 4 Mo, chacun avec son empreinte SHA-256. Un morceau abîmé repart
+seul, et une coupure du Wi-Fi ne fait rien recommencer. Le fichier enregistré est relu et comparé avant
+de prendre son nom. Les dossiers se téléchargent en zip sans compression, plus rapide que le Wi-Fi.
 
 ## Cloud
 

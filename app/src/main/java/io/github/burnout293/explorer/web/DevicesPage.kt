@@ -24,7 +24,8 @@ fun DevicesPage() {
     val actions = LocalActions.current
     val web = actions.app.web
     val pc = LocalConfig.current.pc
-    val here = seen()
+    val people = people()
+    val here = people.here
     val now = System.currentTimeMillis()
     SimplePage("Appareils") {
         Heading("Connectés")
@@ -47,7 +48,7 @@ fun DevicesPage() {
             Line(R.drawable.g_monitor, one.name, if (days > 1) "Encore $days jours" else "Dernier jour", trailing = { PillButton("Oublier") { web.cut(one.mark); web.forget(one.mark) } }, onClick = null)
         }
         Heading("Bloqués")
-        val waiting = web.waiting().filter { w -> pc.blocked.none { it.from == w.from } }
+        val waiting = people.waiting.filter { w -> pc.blocked.none { it.from == w.from } }
         if (pc.blocked.isEmpty() && waiting.isEmpty()) Soft("Aucun appareil bloqué.", align = TextAlign.Start)
         fun free(from: String) {
             web.forgive(from)

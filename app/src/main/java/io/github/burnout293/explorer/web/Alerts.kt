@@ -21,6 +21,8 @@ class Alerts(private val app: ExplorerApp) {
             "pc", id,
             NotificationCompat.Builder(app, CHANNEL).setSmallIcon(R.drawable.g_monitor_smartphone).setContentTitle(title).setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setCategory(Notification.CATEGORY_STATUS)
+                // Apart: together, Android would open the app instead of the page of the devices.
+                .setGroup("pc-$id")
                 .setContentIntent(PendingIntent.getActivity(app, 4, Intent(app, MainActivity::class.java).setAction(DEVICES), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 .build(),
         )

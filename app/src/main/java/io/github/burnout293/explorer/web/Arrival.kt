@@ -64,8 +64,14 @@ class Arrival(private val app: ExplorerApp) {
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = look()
-        override fun onLost(network: Network) = look()
+        override fun onLost(network: Network) {
+            lost = network
+            look()
+        }
     }
+
+    /** Android may tell that a network is gone, and still list it for a moment. */
+    @Volatile private var lost: Network? = null
 
     /** Follows the choice of the user; safe to call again. */
     @Synchronized
@@ -136,11 +142,16 @@ class Arrival(private val app: ExplorerApp) {
     /** Tells one connection from another, even after a restart. */
     private fun print(wifi: Network) = "${wifi.networkHandle}/${Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, 0)}"
 
+    /** While the page is on: the departure must be seen even if Android did not tell it. */
+    fun recheck() {
+        if (wifi() == null) look()
+    }
+
     /** Whether the phone is on a chosen Wi-Fi right now. */
     fun home(): Boolean = config.auto && wifi() != null && name() in config.wifis
 
     @Suppress("DEPRECATION") // The newer way only answers later, through a callback.
-    private fun network(transport: Int): Network? = net.allNetworks.firstOrNull { net.getNetworkCapabilities(it)?.hasTransport(transport) == true }
+    private fun network(transport: Int): Network? = net.allNetworks.firstOrNull { it != lost && net.getNetworkCapabilities(it)?.hasTransport(transport) == true }
     private fun wifi() = network(NetworkCapabilities.TRANSPORT_WIFI)
 
     @Suppress("DEPRECATION")

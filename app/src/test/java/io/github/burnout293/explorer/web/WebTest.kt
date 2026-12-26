@@ -303,8 +303,11 @@ class WebTest {
         assertEquals(200, post("/api/clip", """{"text":"du PC"}""").code)
         assertTrue("du PC" in host.told)
         site.offerText("du téléphone")
-        assertTrue("\"clip\":1" in ask("GET", "/api/state").text)
+        assertTrue("\"clip\":$now" in ask("GET", "/api/state").text)
         assertTrue("du téléphone" in ask("GET", "/api/clip").text)
+        now += 301_000
+        assertTrue("\"clip\":0" in ask("GET", "/api/state").text)
+        assertFalse("du téléphone" in ask("GET", "/api/clip").text)
         key = ""
         assertEquals(401, ask("GET", "/api/clip").code)
     }

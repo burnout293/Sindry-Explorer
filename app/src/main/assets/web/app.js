@@ -214,7 +214,7 @@ async function start() {
   heard();
 }
 // Un texte envoyé par le téléphone.
-async function heard() { const n = P.state.clip; if (!n || n === P.clipTurn) return; P.clipTurn = n; try { clips((await api('/api/clip')).text, true); } catch (e) { oops(e); } }
+async function heard() { const n = P.state.clip; if (!n || n <= +(sessionStorage.clip || 0) || pc.querySelector('.dlg')) return; sessionStorage.clip = n; try { clips((await api('/api/clip')).text, true); } catch (e) { oops(e); } }
 function clips(text = '', got) {
   dialog(`<h3>${got ? 'Texte reçu du téléphone' : 'Presse-papiers'}</h3><textarea class="ta" aria-label="Texte" placeholder="Écris ou colle un texte, un lien">${esc(text)}</textarea><p class="p" role="status"></p><div class="btns">${got ? btn('copy', 'Copier', 'main', 'copy') : btn('give', 'Envoyer au téléphone', 'main', 'send')}${btn('close', 'Fermer')}</div>`, {
     copy: async d => { const t = d.querySelector('textarea'); try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand('copy'); } say('Copié sur le PC'); },
