@@ -200,7 +200,7 @@ private fun Timeline(player: Player) {
             Alignment.Center,
         ) { Meter(listOf(part)) }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Text(clock(if (held >= 0) (held * length).toLong() else at), style = Type.small, color = LocalLook.current.dim)
+            Text(clock(if (held >= 0) (held * length).toLong() else at.coerceAtMost(length)), style = Type.small, color = LocalLook.current.dim)
             Text(clock(length), style = Type.small, color = LocalLook.current.dim)
         }
     }

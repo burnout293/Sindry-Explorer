@@ -97,6 +97,7 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
                                     Page.Clean -> CleanPage()
                                     is Page.Sweep -> SweepPage(page.what)
                                     Page.Cloud -> io.github.burnout293.explorer.cloud.CloudPage()
+                                    Page.Licences -> LicencesPage()
                                     Page.Usb -> io.github.burnout293.explorer.usb.UsbPage()
                                     Page.Trash -> TrashPage()
                                     is Page.View -> ViewPage(page)

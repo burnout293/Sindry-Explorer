@@ -99,7 +99,18 @@ fun SettingsPage() {
             }
         }
         Heading("À propos")
-        Text("Sindry Explorer ${BuildConfig.VERSION_NAME}. Icônes Lucide (ISC), police Archivo (OFL).", style = Type.small, color = LocalLook.current.dim)
+        Line(R.drawable.g_info, "Sindry Explorer ${BuildConfig.VERSION_NAME}", "Composants et licences") { actions.shell.go(Page.Licences) }
+    }
+}
+
+@Composable
+fun LicencesPage() {
+    val actions = LocalActions.current
+    val app = actions.app
+    val text by produceState(emptyList<String>()) { value = withContext(Dispatchers.IO) { app.assets.open("licences.txt").bufferedReader().use { it.readText().split("\n\n") } } }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        TopBar("Composants et licences", { actions.shell.back() })
+        LazyColumn(contentPadding = PaddingValues(18.dp)) { items(text.size) { i -> Text(text[i], Modifier.padding(bottom = 12.dp), style = Type.small) } }
     }
 }
 

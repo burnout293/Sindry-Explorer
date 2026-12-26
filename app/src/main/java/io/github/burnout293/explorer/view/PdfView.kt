@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -65,6 +64,7 @@ private class Pdf(file: File) {
 
     @Synchronized
     fun close() {
+        if (closed) return
         closed = true
         renderer.close()
     }
@@ -72,8 +72,11 @@ private class Pdf(file: File) {
 
 @Composable
 fun PdfView(file: File) {
-    val opened by produceState<Result<Pdf>?>(null, file) { value = withContext(Dispatchers.IO) { runCatching { Pdf(file) } } }
-    DisposableEffect(opened) { onDispose { opened?.getOrNull()?.close() } }
+    val opened by produceState<Result<Pdf>?>(null, file) {
+        val now = withContext(Dispatchers.IO) { runCatching { Pdf(file) } }
+        value = now
+        awaitDispose { now.getOrNull()?.close() }
+    }
     val pdf = opened?.getOrElse { return Empty(R.drawable.g_file_text, if (it is SecurityException) "Ce PDF est protégé par un mot de passe." else "Ce PDF est illisible.") } ?: return
     var zoom by remember { mutableFloatStateOf(1f) }
     val list = rememberLazyListState()

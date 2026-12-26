@@ -72,7 +72,7 @@ fun AppsPage() {
                 Column(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
                     Field(word, { word = it }, "Nom de l’appli", glyph = R.drawable.g_search)
                     Choices(AppsBy.entries.map { it to it.label }, by) { by = it }
-                    Text(if (all == null) "Lecture des applis" else if (shown.isEmpty()) "Aucune appli" else "${shown.size} applis, ${Texts.size(shown.sumOf { it.size })} sans leurs données", style = Type.small, color = LocalLook.current.dim)
+                    Text(if (all == null) "Lecture des applis" else if (shown.isEmpty()) "Aucune appli" else "${shown.size} ${if (shown.size == 1) "appli" else "applis"}, ${Texts.size(shown.sumOf { it.size })} sans leurs données", style = Type.small, color = LocalLook.current.dim)
                 }
             }
             items(shown, key = { it.id }) { one ->
