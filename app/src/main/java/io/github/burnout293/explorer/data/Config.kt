@@ -27,5 +27,7 @@ data class Config(
     val root: Boolean = false,
     val rootWrite: Boolean = false,
     val servers: List<Server> = emptyList(),
+    val clouds: List<io.github.burnout293.explorer.cloud.Cloud> = emptyList(),
+    val keys: Map<io.github.burnout293.explorer.cloud.Service, io.github.burnout293.explorer.cloud.Key> = emptyMap(),
     val favourites: List<Place> = emptyList(),
 )

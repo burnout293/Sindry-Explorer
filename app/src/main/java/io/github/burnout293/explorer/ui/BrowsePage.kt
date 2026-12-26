@@ -290,7 +290,7 @@ fun Tree() {
 fun io.github.burnout293.explorer.Actions.glyph(drive: io.github.burnout293.explorer.files.Drive): Int = when {
     drive.id == Storage.PHONE -> R.drawable.g_smartphone
     drive.id == io.github.burnout293.explorer.system.Drives.ROOT -> R.drawable.g_terminal
-    else -> app.store.config.value.servers.firstOrNull { it.driveId == drive.id }?.protocol?.glyph ?: R.drawable.g_usb
+    else -> app.store.config.value.servers.firstOrNull { it.driveId == drive.id }?.protocol?.glyph ?: if (drive.id.startsWith("cloud:")) R.drawable.g_cloud else if (drive.id.startsWith("usb-ntfs")) R.drawable.g_hard_drive else R.drawable.g_usb
 }
 
 private class Act(val glyph: Int, val text: String, val run: () -> Unit)

@@ -21,6 +21,7 @@ sealed interface Page {
     data object Trash : Page
     data object Net : Page
     data object Access : Page
+    data object Cloud : Page
     data object Usb : Page
     data object Apps : Page
     data object Clean : Page
