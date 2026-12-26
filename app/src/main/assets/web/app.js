@@ -123,7 +123,7 @@ async function paintFile(w) {
   else none('Pas d\'aperçu pour ce format.');
 }
 let flash;
-const ruffle = () => flash = flash || new Promise((yes, no) => { window.RufflePlayer = { config: { publicPath: '/ruffle/' } }; const s = document.createElement('script'); s.src = '/ruffle/ruffle.js'; s.onload = yes; s.onerror = () => { flash = null; no(); }; document.head.append(s); });
+const ruffle = () => flash = flash || new Promise((yes, no) => { let few = true; try { const g = document.createElement('canvas').getContext('webgl2'); few = g.getParameter(g.MAX_VERTEX_UNIFORM_VECTORS) <= 256; } catch { } window.RufflePlayer = { config: { publicPath: '/ruffle/', ...(few ? { preferredRenderer: 'webgl' } : {}) } }; const s = document.createElement('script'); s.src = '/ruffle/ruffle.js'; s.onload = yes; s.onerror = () => { flash = null; no(); }; document.head.append(s); });
 
 /* Bureau */
 const KNOWN = [['Download', 'download', 'Téléchargements'], ['DCIM', 'image', 'Photos'], ['Documents', 'file-text', 'Documents']];
