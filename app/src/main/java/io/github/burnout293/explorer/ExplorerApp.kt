@@ -7,6 +7,7 @@ import io.github.burnout293.explorer.jobs.Jobs
 import io.github.burnout293.explorer.system.Drives
 import io.github.burnout293.explorer.system.Storage
 import io.github.burnout293.explorer.system.Wallpaper
+import io.github.burnout293.explorer.usb.Usb
 import io.github.burnout293.explorer.web.WebAccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,7 @@ class ExplorerApp : Application() {
     val storage by lazy { Storage(this) }
     val drives by lazy { Drives(storage, store) }
     val jobs by lazy { Jobs(this, scope) }
+    val usb by lazy { Usb(this, drives) }
     val web by lazy { WebAccess(this) }
     val wallpaper by lazy { Wallpaper(this, scope) }
 

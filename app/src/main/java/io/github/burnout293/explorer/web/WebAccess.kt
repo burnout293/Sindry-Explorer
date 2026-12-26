@@ -124,7 +124,7 @@ class WebAccess(private val app: ExplorerApp) : Host {
         if (System.currentTimeMillis() - site.used > IDLE) stop("Éteint après 15 min sans activité.")
     }
 
-    override fun drives(): List<Drive> = app.storage.drives.value + app.store.config.value.servers.mapNotNull { app.drives[it.driveId] }
+    override fun drives(): List<Drive> = app.storage.drives.value + app.usb.state.value.open.values.flatten() + app.store.config.value.servers.mapNotNull { app.drives[it.driveId] }
 
     override fun start(title: String, work: (Job) -> Report): Job = app.jobs.start(title, work = work)
 

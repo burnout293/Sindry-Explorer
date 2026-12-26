@@ -65,6 +65,7 @@ fun HomePage() {
     val config = LocalConfig.current
     val version by actions.app.jobs.version.collectAsState()
     val web by actions.app.web.state.collectAsState()
+    val disks = actions.app.usb.state.collectAsState().value.disks
     val drives by actions.app.storage.drives.collectAsState()
     val phone = drives.firstOrNull { it.id == Storage.PHONE }
     val known = buildList {
@@ -94,6 +95,7 @@ fun HomePage() {
         drives.filter { it.id != Storage.PHONE }.forEach { d ->
             add(Door(R.drawable.g_usb, d.name, facts.spaces[d.id]?.let { "${Texts.size(it.free)} libres sur ${Texts.size(it.total)}" }) { shell.open(Place(d.id)) })
         }
+        if (disks.isNotEmpty()) add(Door(R.drawable.g_hard_drive, "Disques USB", "Lire un disque de Windows, retirer une clé") { shell.go(Page.Usb) })
         addAll(moreDoors(actions, web))
         add(Door(R.drawable.g_trash_2, "Corbeille", if (facts.binned == 0) "Vide" else Texts.items(facts.binned)) { shell.go(Page.Trash) })
     }
@@ -207,5 +209,5 @@ private fun moreDoors(actions: Actions, web: io.github.burnout293.explorer.web.W
 
 /** Every drive the side panel can lead to. */
 fun Actions.openDrives(): List<Drive> = app.store.config.value.let { config ->
-    app.storage.drives.value + config.servers.mapNotNull { app.drives[it.driveId] } + listOfNotNull(if (config.root) app.drives[Drives.ROOT] else null)
+    app.storage.drives.value + app.usb.state.value.open.values.flatten() + config.servers.mapNotNull { app.drives[it.driveId] } + listOfNotNull(if (config.root) app.drives[Drives.ROOT] else null)
 }
