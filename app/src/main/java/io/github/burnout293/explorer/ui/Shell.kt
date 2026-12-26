@@ -21,11 +21,16 @@ sealed interface Page {
     data object Trash : Page
     data object Net : Page
     data object Access : Page
+    data object Apps : Page
+    data object Clean : Page
+    data class Sweep(val what: Junk) : Page
     data object Give : Page
 
     /** A file shown by the app itself. [folder] is where to look for the next picture or song. */
     data class View(val place: Place, val entry: Entry) : Page
 }
+
+enum class Junk(val label: String) { TWINS("Doublons"), BIG("Gros fichiers"), APPS("APK déjà installés"), EMPTY("Dossiers vides") }
 
 /** One side of the double view: its tabs, and what is selected in the one shown. */
 class Pane(first: Place) {
@@ -88,6 +93,8 @@ class Shell {
     val pane: Pane get() = panes[if (double) active else 0]
     var clip by mutableStateOf<Clip?>(null)
     var message by mutableStateOf<Message?>(null)
+    /** What the last search for useless files found. */
+    var cleaning by mutableStateOf<io.github.burnout293.explorer.files.Clean?>(null)
     var query by mutableStateOf("")
     val sheets = mutableStateListOf<@Composable () -> Unit>()
 

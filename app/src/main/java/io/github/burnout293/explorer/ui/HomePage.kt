@@ -199,6 +199,8 @@ private fun moreDoors(actions: Actions, web: io.github.burnout293.explorer.web.W
         Door(R.drawable.g_monitor_smartphone, "Accès PC", if (web.full) "Allumé" else "Éteint") { actions.shell.go(Page.Access) },
         Door(R.drawable.g_qr_code, "Vers un téléphone", if (web.gifts != null) "Allumé" else "Par QR code, sans rien installer") { actions.shell.go(Page.Give) },
         Door(R.drawable.g_network, "Réseau", if (config.servers.isEmpty()) "PC, NAS, box, serveurs" else config.servers.joinToString(", ") { it.name }) { actions.shell.go(Page.Net) },
+        Door(R.drawable.g_layout_grid, "Applis", "Ouvrir, extraire l’APK, désinstaller") { actions.shell.go(Page.Apps) },
+        Door(R.drawable.g_sparkles, "Nettoyage", "Doublons, gros fichiers, APK inutiles") { actions.shell.go(Page.Clean) },
         if (config.root) Door(R.drawable.g_terminal, "Système", if (config.rootWrite) "Root, lecture et écriture" else "Root, lecture seule") { actions.shell.open(Place(Drives.ROOT)) } else null,
     )
 }

@@ -93,6 +93,9 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
                                     Page.Net -> io.github.burnout293.explorer.net.NetPage()
                                     Page.Access -> io.github.burnout293.explorer.web.AccessPage()
                                     Page.Give -> io.github.burnout293.explorer.web.GivePage()
+                                    Page.Apps -> AppsPage()
+                                    Page.Clean -> CleanPage()
+                                    is Page.Sweep -> SweepPage(page.what)
                                     Page.Trash -> TrashPage()
                                     is Page.View -> ViewPage(page)
                                 }

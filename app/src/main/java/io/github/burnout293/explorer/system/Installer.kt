@@ -75,6 +75,9 @@ class Installer(private val context: Context) {
         return all.orEmpty().mapTo(HashSet()) { s -> MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }
     }
 
+    /** The same app, of this version or a later one, is already here: the file is of no more use. */
+    fun isInstalled(file: File): Boolean = try { read(file)?.run { installed != null && installedCode >= code && signer != Signer.OTHER } == true } catch (_: Exception) { false }
+
     fun allowed(): Boolean = packages.canRequestPackageInstalls()
 
     /** Hands the app over to Android, which asks for the user's agreement. [onEnd] gets null when it went well. */
