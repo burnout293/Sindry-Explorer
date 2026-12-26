@@ -38,15 +38,22 @@ class AccessService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        awake.acquire(LONGEST)
-        wifi.acquire()
+        stayAwake()
+        web.onAsk = ::stayAwake
         scope.launch {
             while (true) {
                 delay(10_000)
-                awake.acquire(LONGEST)
+                // On a chosen Wi-Fi the page may stay on all day: the phone sleeps between two visits, and a request wakes it.
+                if (!web.state.value.home || System.currentTimeMillis() - web.asked < 2 * LONGEST) stayAwake() else if (wifi.isHeld) wifi.release()
                 web.checkIdle()
             }
         }
+    }
+
+    @Synchronized
+    private fun stayAwake() {
+        awake.acquire(LONGEST)
+        if (!wifi.isHeld) wifi.acquire()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -63,8 +70,9 @@ class AccessService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        awake.release()
-        wifi.release()
+        web.onAsk = {}
+        if (awake.isHeld) awake.release()
+        if (wifi.isHeld) wifi.release()
         super.onDestroy()
     }
 
@@ -84,12 +92,13 @@ class AccessService : Service() {
         private const val STOP = "stop"
         private const val LONGEST = 60_000L
 
-        fun start(context: Context) = try {
+        /** False when Android refuses it, from the background. */
+        fun start(context: Context): Boolean = try {
             ContextCompat.startForegroundService(context, Intent(context, AccessService::class.java).setAction(START))
-            Unit
+            true
         } catch (e: IllegalStateException) {
             Log.w("AccessService", "Not started from the background", e)
-            Unit
+            false
         }
 
         fun stop(context: Context) {

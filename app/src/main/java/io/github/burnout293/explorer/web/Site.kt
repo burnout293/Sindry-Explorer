@@ -53,7 +53,19 @@ interface Host {
     fun look(out: JsonObjectBuilder)
     fun asset(path: String): InputStream?
     fun thumb(drive: Drive, path: String, entry: Entry): ByteArray?
+    /** The picture chosen on the phone for the page. */
     fun wallpaper(): ByteArray?
+
+    /** The background of the page: one of [Site.WALLS], or [Site.PHOTO]. */
+    var wall: String
+
+    /** When the picture of the phone was chosen; 0 without one. */
+    val photo: Long
+
+    /** Computers that do not type the code any more, by the [Site.mark] of their key. */
+    fun known(mark: String): Boolean
+    fun keep(mark: String, name: String)
+    fun forget(mark: String)
 }
 
 /** Files offered to another phone, which sees nothing else. */
@@ -63,7 +75,7 @@ class Gift(val drive: Drive, val path: String, val entry: Entry)
  * The pages that a computer or another phone opens. Two kinds of visitors: the owner, who types the code shown
  * on the phone and sees the files; and a guest, who scanned a code and only sees what is offered.
  */
-class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile var gifts: List<Gift>? = null) {
+class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile var gifts: List<Gift>? = null, private val clock: () -> Long = System::currentTimeMillis) {
     @Volatile var readOnly = false
     @Volatile var dav = false
 
@@ -71,11 +83,21 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
     @Volatile var used = System.currentTimeMillis()
         private set
 
-    @Volatile var code = newCode()
-        private set
+    /** The key of the codes; an authenticator app may hold the same. */
+    @Volatile var seed: ByteArray = Totp.newSeed()
 
-    /** Called when the code changes, or when too many attempts must stop everything (null). */
-    var onCode: (String?) -> Unit = {}
+    /** A password of the owner, asked with the code; the only key of the network drive, which cannot follow a code. */
+    @Volatile var word = ""
+
+    /** Whether a computer may stay known, without typing anything for 30 days. */
+    @Volatile var remember = false
+    private var lastTurn = -1L
+
+    /** Called when too many attempts must stop everything. */
+    var onSiege: () -> Unit = {}
+    private val pageGuard = Guard(clock, 20) { onSiege() }
+    private val davGuard = Guard(clock, Int.MAX_VALUE)
+    val code get() = Totp.code(seed, Totp.turn(clock()))
     val token = random()
 
     /** How many visitors have come in. */
@@ -85,32 +107,27 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
     private class Followed(val job: Job, val more: JsonObjectBuilder.() -> Unit)
     private val jobs = ConcurrentHashMap<Int, Followed>()
     private val davSide = Dav(this, host)
-    private var wrong = 0
-    private var wrongTotal = 0
-    private var closedUntil = 0L
 
-    /** Both the page and the network drive count their mistakes here. */
+    /** The network drive counts its own mistakes: one saved with an old password must not shut the page. */
+    fun davAttempt(right: (String) -> Boolean): Boolean = davGuard.attempt { word.isNotEmpty() && right(word) }
+
+    /** The code of now, or its neighbours: clocks differ a little, and typing takes time. Each one is good for one use. */
     @Synchronized
-    fun attempt(right: (String) -> Boolean): Boolean {
-        if (System.currentTimeMillis() < closedUntil) throw HttpError(429, "Trop d’essais. Attends 30 secondes.")
-        if (right(code)) {
-            wrong = 0
-            return true
-        }
-        wrongTotal++
-        if (++wrong >= 5) {
-            wrong = 0
-            closedUntil = System.currentTimeMillis() + 30_000
-            code = newCode()
-            onCode(if (wrongTotal >= 20) null else code)
-        }
-        return false
+    private fun rightCode(typed: String): Boolean {
+        val now = Totp.turn(clock())
+        val turn = (now - 1..now + 1).firstOrNull { it > lastTurn && same(typed, Totp.code(seed, it)) } ?: return false
+        lastTurn = turn
+        return true
     }
 
-    /** Another code, and whoever was in must type it. */
-    fun renew() {
-        owners.clear()
-        code = newCode()
+    /** Whoever was in must show again who they are, except the known computers. */
+    fun renew() = owners.clear()
+
+    /** For good: a request already on its way must find nothing. */
+    fun shut() {
+        full = false
+        gifts = null
+        renew()
     }
 
     fun answer(request: Request): Response = try {
@@ -133,18 +150,19 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
     private fun route(request: Request): Response {
         val path = request.path
         if (path == "/dav" || path.startsWith("/dav/")) {
-            if (!dav || !full) throw HttpError(404)
+            if (!dav || !full || word.isEmpty()) throw HttpError(404)
             return davSide.answer(request).also { used = System.currentTimeMillis() }
         }
         // Windows asks this of the root before it looks at a network drive.
-        if (request.method == "OPTIONS" || request.method == "PROPFIND") return if (dav && full) davSide.answer(request) else throw HttpError(405)
+        if (request.method == "OPTIONS" || request.method == "PROPFIND") return if (dav && full && word.isNotEmpty()) davSide.answer(request) else throw HttpError(405)
         if (path == "/") return page(if (full) "index.html" else "gift.html")
         if (path == "/gift") return page("gift.html")
         if (path.startsWith("/web/")) return page(path.removePrefix("/web/"))
         if (path.startsWith("/ruffle/")) return asset(path.removePrefix("/"))
+        if (path == "/api/door") return json { put("word", word.isNotEmpty()); put("remember", remember); put("wall", host.wall.takeIf { it in WALLS } ?: WALLS.first()) }
         if (path == "/api/login") return login(request)
         val key = request.cookie("explorer").orEmpty()
-        val owner = full && key in owners
+        val owner = full && (key in owners || (remember && key.isNotEmpty() && host.known(mark(key))))
         val guest = gifts != null && (key in guests || owner)
         // Browsers let other sites send simple forms, but never this header.
         if (request.method !in setOf("GET", "HEAD") && request.header("x-explorer") == null) throw HttpError(403)
@@ -167,19 +185,27 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         if (request.method != "POST" || request.header("x-explorer") == null) throw HttpError(403)
         val body = Json.parseToJsonElement(request.text(4096)).jsonObject
         val key = random()
+        var long = ""
         val given = body["token"]?.jsonPrimitive?.content
         if (given != null) {
             if (gifts == null || !same(given, token)) throw HttpError(401, "Ce code n’est plus valable")
             guests += key
         } else {
             if (!full) throw HttpError(401, "L’accès PC est éteint")
-            val typed = body["code"]?.jsonPrimitive?.content.orEmpty().trim()
-            if (!attempt { same(typed, it) }) throw HttpError(401, "Code incorrect. Vérifie sur le téléphone.")
-            owners += key
+            fun said(name: String) = body[name]?.jsonPrimitive?.content.orEmpty()
+            val typed = said("code").filterNot { it.isWhitespace() }
+            // The password first, so that a mistake in it does not use up the code.
+            if (!pageGuard.attempt { (word.isEmpty() || same(said("word"), word)) && rightCode(typed) }) {
+                throw HttpError(401, if (word.isEmpty()) "Code incorrect ou déjà utilisé. Attends le suivant." else "Code ou mot de passe incorrect. Un code ne sert qu’une fois.")
+            }
+            if (remember && said("keep") == "true") {
+                host.keep(mark(key), browser(request.header("user-agent").orEmpty()))
+                long = "; Max-Age=${KEPT / 1000}"
+            } else owners += key
         }
         visitors.incrementAndGet()
         used = System.currentTimeMillis()
-        return text(200, "{}", JSON, listOf("Set-Cookie" to "explorer=$key; Path=/; HttpOnly; SameSite=Strict"))
+        return text(200, "{}", JSON, listOf("Set-Cookie" to "explorer=$key; Path=/; HttpOnly; SameSite=Strict$long"))
     }
 
     fun drive(id: String?): Drive = host.drives().firstOrNull { it.id == id } ?: throw FilesException(Trouble.OFFLINE)
@@ -196,12 +222,19 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         fun JsonObject.word(name: String) = this[name]?.jsonPrimitive?.content
         fun JsonObject.words(name: String) = this[name]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
         return when (request.method + " " + request.path) {
-            "POST /api/logout" -> { owners -= request.cookie("explorer").orEmpty(); json {} }
+            "POST /api/logout" -> {
+                val key = request.cookie("explorer").orEmpty()
+                owners -= key
+                host.forget(mark(key))
+                json {}
+            }
             "GET /api/state" -> json {
                 host.look(this)
                 put("readOnly", readOnly)
                 put("version", host.version)
                 put("dav", dav)
+                put("wall", host.wall)
+                put("photo", host.photo)
                 putJsonArray("drives") {
                     host.drives().forEach { d -> addJsonObject { put("id", d.id); put("name", d.name); put("readOnly", d.readOnly); put("bin", d.hasBin) } }
                 }
@@ -220,7 +253,13 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
                 val bytes = host.thumb(drive, path, drive.stat(path) ?: throw HttpError(404)) ?: throw HttpError(404)
                 Response(200, if (bytes.size > 3 && bytes[0] == 0xFF.toByte()) "image/jpeg" else "image/png", bytes.size.toLong(), listOf("Cache-Control" to "private, max-age=3600")) { it.write(bytes) }
             }
-            "GET /wall" -> (host.wallpaper() ?: throw HttpError(404)).let { b -> Response(200, "image/jpeg", b.size.toLong(), listOf("Cache-Control" to "private, max-age=600")) { it.write(b) } }
+            "GET /wall" -> (host.wallpaper() ?: throw HttpError(404)).let { b -> Response(200, "image/jpeg", b.size.toLong(), listOf("Cache-Control" to "private, max-age=3600")) { it.write(b) } }
+            "POST /api/wall" -> {
+                val name = body.word("name").orEmpty()
+                if (name !in WALLS && !(name == PHOTO && host.photo > 0)) throw HttpError(400)
+                host.wall = name
+                json {}
+            }
             "GET /zip" -> zip(drive(request["d"]), request.all("p").map(::safe))
             "GET /text" -> readText(drive(request["d"]), safe(request["p"]))
             "PUT /text" -> writeText(request, drive(request["d"]), safe(request["p"]))
@@ -528,7 +567,23 @@ class Site(private val host: Host, @Volatile var full: Boolean = true, @Volatile
         private const val JSON = "application/json; charset=utf-8"
         private val SAFETY = listOf("X-Content-Type-Options" to "nosniff", "Referrer-Policy" to "no-referrer", "X-Frame-Options" to "SAMEORIGIN")
         private val dice = SecureRandom()
-        private fun newCode() = "%04d".format(dice.nextInt(10_000))
+
+        /** The backgrounds of the page, by the name of their file; the first is the usual one. */
+        val WALLS = listOf("lagon", "braise", "dunes")
+        const val PHOTO = "photo"
+
+        /** How long a computer stays known. */
+        const val KEPT = 30 * 86_400_000L
+
+        /** What is kept of a key: enough to know it again, not to use it. */
+        fun mark(key: String) = java.security.MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
+        /** "Chrome, Windows": enough to tell two computers apart. */
+        fun browser(agent: String): String {
+            val name = listOf("Edg/" to "Edge", "OPR/" to "Opera", "Firefox/" to "Firefox", "Chrome/" to "Chrome", "Safari/" to "Safari").firstOrNull { it.first in agent }?.second ?: "Navigateur"
+            val system = listOf("Windows" to "Windows", "Android" to "Android", "iPhone" to "iPhone", "iPad" to "iPad", "Mac OS" to "Mac", "CrOS" to "Chromebook", "Linux" to "Linux").firstOrNull { it.first in agent }?.second
+            return listOfNotNull(name, system).joinToString(", ")
+        }
         fun random() = ByteArray(24).also(dice::nextBytes).joinToString("") { "%02x".format(it) }
         fun same(a: String, b: String) = java.security.MessageDigest.isEqual(a.encodeToByteArray(), b.encodeToByteArray())
 

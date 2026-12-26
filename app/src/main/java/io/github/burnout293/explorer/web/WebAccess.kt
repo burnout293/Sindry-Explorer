@@ -1,16 +1,17 @@
 package io.github.burnout293.explorer.web
 
-import android.app.WallpaperManager
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import io.github.burnout293.explorer.ExplorerApp
 import io.github.burnout293.explorer.R
+import io.github.burnout293.explorer.data.KnownPc
 import io.github.burnout293.explorer.data.LookStyle
+import io.github.burnout293.explorer.data.PcConfig
 import io.github.burnout293.explorer.data.Place
 import io.github.burnout293.explorer.files.Drive
 import io.github.burnout293.explorer.files.Entry
@@ -20,9 +21,11 @@ import io.github.burnout293.explorer.files.LocalDrive
 import io.github.burnout293.explorer.files.Report
 import io.github.burnout293.explorer.files.Trouble
 import io.github.burnout293.explorer.jobs.Job
+import io.github.burnout293.explorer.system.Safe
 import io.github.burnout293.explorer.ui.Look
 import io.github.burnout293.explorer.ui.Pictures
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,10 +43,9 @@ data class WebState(
     /** What another phone can take; null when that page is off. */
     val gifts: List<Gift>? = null,
     val port: Int = 0,
-    val code: String = "",
     val token: String = "",
-    val readOnly: Boolean = false,
-    val dav: Boolean = false,
+    /** On because the phone is on a chosen Wi-Fi: it goes off when it leaves. */
+    val home: Boolean = false,
     /** Why it turned itself off. */
     val note: String? = null,
 ) {
@@ -56,17 +58,34 @@ class WebAccess(private val app: ExplorerApp) : Host {
     val state: StateFlow<WebState> = _state.asStateFlow()
     private var site: Site? = null
     private var server: HttpServer? = null
+    private var seed: ByteArray? = null
+    private var served = true
+    private val pc get() = app.store.config.value.pc
+
+    /** When a page last asked for anything, even by itself. */
+    @Volatile var asked = 0L
+        private set
+
+    /** Told of each request, to keep the phone awake just as long as needed. */
+    @Volatile var onAsk: () -> Unit = {}
 
     @Synchronized
     private fun open(): Site {
         site?.let { return it }
         val made = Site(this, full = false)
-        val door = HttpServer(PORT) { made.answer(it) }
+        val door = HttpServer(PORT) {
+            checkIdle()
+            asked = System.currentTimeMillis()
+            onAsk()
+            made.answer(it)
+        }
         door.start()
-        made.onCode = { code -> if (code == null) stop("Trop de codes faux : l’accès s’est éteint.") else _state.value = _state.value.copy(code = code) }
+        made.onSiege = { stop("Trop de codes faux : l’accès s’est éteint.") }
+        dress(made)
         site = made
         server = door
-        AccessService.start(app)
+        asked = System.currentTimeMillis()
+        served = AccessService.start(app)
         return made
     }
 
@@ -74,7 +93,7 @@ class WebAccess(private val app: ExplorerApp) : Host {
         val site = open()
         site.renew()
         site.full = true
-        _state.value = _state.value.copy(full = true, port = server!!.actual, code = site.code, token = site.token, note = null)
+        _state.value = _state.value.copy(full = true, home = app.arrival.home(), port = server!!.actual, token = site.token, note = null)
     }
 
     fun offer(gifts: List<Gift>) {
@@ -83,11 +102,26 @@ class WebAccess(private val app: ExplorerApp) : Host {
         _state.value = _state.value.copy(gifts = gifts, port = server!!.actual, token = site.token, note = null)
     }
 
-    fun closePc() {
+    /** From the background; false when Android refuses the service that keeps the page alive. */
+    fun openAlone(): Boolean {
+        openPc()
+        if (!served) stop()
+        return served
+    }
+
+    /** The chosen Wi-Fi is gone. */
+    fun leaveHome() {
+        if (!_state.value.home) return
+        _state.value = _state.value.copy(home = false)
+        closePc("Éteint en quittant ton Wi-Fi.")
+    }
+
+    fun closePc(note: String? = null) {
+        if (_state.value.home) app.arrival.closed()
         site?.full = false
         site?.renew()
-        _state.value = _state.value.copy(full = false)
-        if (!_state.value.on) stop()
+        _state.value = _state.value.copy(full = false, home = false, note = note)
+        if (!_state.value.on) stop(note)
     }
 
     fun closeGifts() {
@@ -96,23 +130,74 @@ class WebAccess(private val app: ExplorerApp) : Host {
         if (!_state.value.on) stop()
     }
 
-    fun readOnly(on: Boolean) {
-        _state.value = _state.value.copy(readOnly = on)
-        site?.readOnly = on
+    /** Changes a setting of the page, at once if it is on. */
+    fun set(change: (PcConfig) -> PcConfig) {
+        app.store.edit { it.copy(pc = change(it.pc)) }
+        site?.let(::dress)
     }
 
-    fun dav(on: Boolean) {
-        _state.value = _state.value.copy(dav = on)
-        site?.dav = on
+    private fun dress(site: Site) {
+        site.seed = seed()
+        site.word = Safe.unlock(pc.word)
+        site.readOnly = pc.readOnly
+        site.dav = pc.dav
+        site.remember = pc.remember
+        if (!pc.auto) _state.value = _state.value.copy(home = false)
+    }
+
+    /** The key of the codes, made at its first use. */
+    @Synchronized
+    fun seed(): ByteArray = seed ?: (Safe.unlock(pc.seed).takeIf { it.isNotEmpty() }?.let { Base64.decode(it, Base64.NO_WRAP) } ?: fresh()).also { seed = it }
+
+    private fun fresh() = Totp.newSeed().also { made -> app.store.edit { it.copy(pc = it.pc.copy(seed = Safe.lock(Base64.encodeToString(made, Base64.NO_WRAP)))) } }
+
+    /** Another key: the authenticator app must learn it, and every computer must type a code again. */
+    @Synchronized
+    fun renewSeed() {
+        seed = fresh()
+        set { it.copy(known = emptyList()) }
+        site?.renew()
+    }
+
+    /** Empty for none. Whoever is in must come in again. */
+    fun word(text: String) {
+        set { it.copy(word = Safe.lock(text), known = emptyList(), dav = it.dav && text.isNotEmpty()) }
+        site?.renew()
+    }
+
+    override fun known(mark: String) = System.currentTimeMillis().let { now -> pc.known.any { it.mark == mark && it.until > now } }
+
+    override fun keep(mark: String, name: String) = set { pc ->
+        val now = System.currentTimeMillis()
+        pc.copy(known = (pc.known.filter { it.until > now } + KnownPc(mark, name, now + Site.KEPT)).takeLast(20))
+    }
+
+    override fun forget(mark: String) {
+        if (pc.known.any { it.mark == mark }) set { it.copy(known = it.known.filterNot { k -> k.mark == mark }) }
+    }
+
+    override var wall: String
+        get() = pc.wall
+        set(value) = set { it.copy(wall = value) }
+    override val photo get() = pc.photo
+    private val picture get() = File(app.filesDir, "fond.jpg")
+
+    /** Keeps a smaller copy, without the place and date that a photo may hold. */
+    fun photo(bitmap: Bitmap) {
+        val side = File(app.filesDir, "fond.tmp")
+        side.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        if (!side.renameTo(picture)) throw IOException("fond")
+        set { it.copy(photo = System.currentTimeMillis(), wall = Site.PHOTO) }
     }
 
     @Synchronized
     fun stop(note: String? = null) {
+        if (_state.value.home) app.arrival.closed()
         val door = server
+        site?.shut()
         server = null
         site = null
-        // The wishes stay for the next time.
-        _state.value = WebState(readOnly = _state.value.readOnly, dav = _state.value.dav, note = note)
+        _state.value = WebState(note = note)
         // Closing sockets is refused on the main thread.
         if (door != null) Thread { door.close() }.start()
         AccessService.stop(app)
@@ -121,7 +206,11 @@ class WebAccess(private val app: ExplorerApp) : Host {
     /** Called now and then: nobody must leave the door open for the night. */
     fun checkIdle() {
         val site = site ?: return
-        if (System.currentTimeMillis() - site.used > IDLE) stop("Éteint après 15 min sans activité.")
+        val now = _state.value
+        val idle = System.currentTimeMillis() - site.used
+        val most = if (now.full && now.home) pc.stay.minutes else 15
+        if (most > 0 && idle > most * 60_000L) stop("Éteint après ${if (most < 60) "$most min" else "${most / 60} h"} sans activité.")
+        else if (now.gifts != null && idle > 15 * 60_000L) closeGifts()
     }
 
     override fun drives(): List<Drive> = app.storage.drives.value + app.usb.state.value.open.values.flatten() + app.store.config.value.let { c -> c.servers.map { it.driveId } + c.clouds.map { it.driveId } }.mapNotNull { app.drives[it] }
@@ -166,16 +255,9 @@ class WebAccess(private val app: ExplorerApp) : Host {
 
     private fun Bitmap.bytes(clear: Boolean) = ByteArrayOutputStream().also { compress(if (clear) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
 
-    /** The wallpaper of the phone, when Android lets it be read; the page has its own otherwise. */
     override fun wallpaper(): ByteArray? = try {
-        WallpaperManager.getInstance(app).drawable?.let { picture ->
-            val part = (2400f / maxOf(picture.intrinsicWidth, picture.intrinsicHeight, 1)).coerceAtMost(1f)
-            val bitmap = Bitmap.createBitmap((picture.intrinsicWidth * part).toInt().coerceAtLeast(1), (picture.intrinsicHeight * part).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            picture.setBounds(0, 0, bitmap.width, bitmap.height)
-            picture.draw(Canvas(bitmap))
-            bitmap.bytes(false)
-        }
-    } catch (_: RuntimeException) {
+        picture.readBytes()
+    } catch (_: IOException) {
         null
     }
 
@@ -186,6 +268,5 @@ class WebAccess(private val app: ExplorerApp) : Host {
 
     private companion object {
         const val PORT = 8080
-        const val IDLE = 15 * 60_000L
     }
 }

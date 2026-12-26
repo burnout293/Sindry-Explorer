@@ -45,7 +45,6 @@ import io.github.burnout293.explorer.ui.Line
 import io.github.burnout293.explorer.ui.LocalActions
 import io.github.burnout293.explorer.ui.LocalLook
 import io.github.burnout293.explorer.ui.SimplePage
-import io.github.burnout293.explorer.ui.SwitchLine
 import io.github.burnout293.explorer.ui.Type
 import io.github.burnout293.explorer.ui.glyph
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +53,7 @@ import kotlinx.coroutines.withContext
 
 /** The addresses of the phone, read again while the page is open: the Wi-Fi may come and go. */
 @Composable
-private fun addresses(): List<String>? = produceState<List<String>?>(null) {
+internal fun addresses(): List<String>? = produceState<List<String>?>(null) {
     while (true) {
         value = withContext(Dispatchers.IO) { Around.own().mapNotNull { it.hostAddress } }
         delay(3000)
@@ -62,7 +61,7 @@ private fun addresses(): List<String>? = produceState<List<String>?>(null) {
 }.value
 
 @Composable
-private fun Qr(text: String, label: String) {
+internal fun Qr(text: String, label: String) {
     val code = remember(text) { QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0)) }
     Box(Modifier.size(196.dp).clip(RoundedCornerShape(10.dp)).background(Color.White).padding(14.dp).semantics { contentDescription = label }) {
         Canvas(Modifier.fillMaxSize()) {
@@ -75,7 +74,7 @@ private fun Qr(text: String, label: String) {
 }
 
 @Composable
-private fun Power(on: Boolean, label: String, onClick: () -> Unit) {
+internal fun Power(on: Boolean, label: String, onClick: () -> Unit) {
     val look = LocalLook.current
     Box(
         Modifier.padding(top = 18.dp, bottom = 12.dp).size(92.dp).clip(CircleShape).background(if (on) look.accent else look.card).clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
@@ -84,7 +83,7 @@ private fun Power(on: Boolean, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Address(all: List<String>, port: Int, tail: String, content: @Composable () -> Unit) {
+internal fun Address(all: List<String>, port: Int, tail: String, content: @Composable () -> Unit) {
     val look = LocalLook.current
     Column(
         Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(RoundedCornerShape(12.dp)).background(look.card).padding(16.dp),
@@ -98,42 +97,9 @@ private fun Address(all: List<String>, port: Int, tail: String, content: @Compos
 }
 
 @Composable
-private fun Soft(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) = Text(text, modifier.fillMaxWidth(), style = Type.small, color = LocalLook.current.dim, textAlign = align)
+internal fun Soft(text: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Center) = Text(text, modifier.fillMaxWidth(), style = Type.small, color = LocalLook.current.dim, textAlign = align)
 
-private const val NO_WIFI = "Pas de réseau local. Connecte-toi au Wi-Fi, ou partage la connexion du téléphone et relie l’autre appareil à ce Wi-Fi."
-
-@Composable
-fun AccessPage() {
-    val actions = LocalActions.current
-    val web = actions.app.web
-    val state by web.state.collectAsState()
-    val all = addresses()
-    SimplePage("Accès PC") {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Power(state.full, if (state.full) "Éteindre" else "Allumer") {
-                if (state.full) web.closePc() else actions.openPc()
-            }
-            if (!state.full) Soft(state.note ?: "Allume, puis retrouve tes fichiers dans le navigateur du PC. Rien à installer sur l’ordinateur.")
-            else if (all?.isEmpty() == true) Soft(NO_WIFI)
-            else if (all != null) {
-                Soft("Allumé. Ouvre cette adresse dans le navigateur du PC, sur le même Wi-Fi.")
-                Address(all, state.port, "#${state.code}") {
-                    Text("Code pour cette fois", style = Type.small, color = LocalLook.current.dim)
-                    Text(state.code, style = Type.result)
-                }
-            }
-        }
-        SwitchLine("Lecture seule", state.readOnly, web::readOnly)
-        Soft("Le PC peut regarder et télécharger, sans rien modifier.", align = TextAlign.Start)
-        SwitchLine("Lecteur réseau WebDAV", state.dav, web::dav)
-        Soft(
-            if (state.dav && state.full && !all.isNullOrEmpty()) "Dans l’explorateur de Windows, « Connecter un lecteur réseau » : \\\\${all[0]}@${state.port}\\dav. Nom libre, et le code comme mot de passe."
-            else "Pour l’ajouter à « Ce PC » dans Windows, comme un disque.",
-            align = TextAlign.Start,
-        )
-        Soft("L’accès s’éteint seul après 15 min sans activité. La connexion n’est pas chiffrée : garde-la pour ton Wi-Fi, pas pour un réseau public.", Modifier.padding(top = 18.dp), TextAlign.Start)
-    }
-}
+internal const val NO_WIFI = "Pas de réseau local. Connecte-toi au Wi-Fi, ou partage la connexion du téléphone et relie l’autre appareil à ce Wi-Fi."
 
 @Composable
 fun GivePage() {

@@ -10,6 +10,7 @@ import io.github.burnout293.explorer.system.Wallpaper
 import io.github.burnout293.explorer.tiles.Quick
 import io.github.burnout293.explorer.tiles.Tickets
 import io.github.burnout293.explorer.usb.Usb
+import io.github.burnout293.explorer.web.Arrival
 import io.github.burnout293.explorer.web.WebAccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +26,14 @@ class ExplorerApp : Application() {
     val jobs by lazy { Jobs(this, scope) }
     val usb by lazy { Usb(this, drives) }
     val web by lazy { WebAccess(this) }
+    val arrival by lazy { Arrival(this) }
     val wallpaper by lazy { Wallpaper(this, scope) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Android starts the app without any page when a Wi-Fi comes.
+        if (store.config.value.pc.auto) arrival.follow()
+    }
 
     /** Android tells which tiles are in its panel. */
     fun addedTile(quick: Quick, there: Boolean) {

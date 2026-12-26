@@ -50,7 +50,13 @@ private class TestHost(private val all: List<Drive>) : Host {
     override fun look(out: JsonObjectBuilder) { out.put("name", "Téléphone d’essai"); out.put("style", "GLASS"); out.put("battery", 82) }
     override fun asset(path: String) = (if (path == "web/archivo.ttf") File("src/main/res/font/archivo.ttf") else File("src/main/assets", path)).takeIf { it.isFile }?.inputStream()
     override fun thumb(drive: Drive, path: String, entry: Entry): ByteArray? = if (path.endsWith(".jpg")) drive.read(path).use { it.readBytes() } else null
-    override fun wallpaper(): ByteArray? = null
+    override fun wallpaper(): ByteArray? = if (photo > 0) byteArrayOf(1, 2, 3) else null
+    override var wall = "lagon"
+    override var photo = 0L
+    val kept: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
+    override fun known(mark: String) = kept.containsKey(mark)
+    override fun keep(mark: String, name: String) { kept[mark] = name }
+    override fun forget(mark: String) { kept -= mark }
 }
 
 /** The server as a browser, a network drive or an intruder meets it. */
@@ -63,12 +69,13 @@ class WebTest {
     private lateinit var server: HttpServer
     private val http = OkHttpClient.Builder().readTimeout(20, TimeUnit.SECONDS).build()
     private var key = ""
+    @Volatile private var now = 1_800_000_000_000L
 
     @Before fun setUp() {
         root = folder.newFolder("phone")
         phone = LocalDrive("phone", "Stockage interne", root, hasBin = true)
         host = TestHost(listOf(phone, LocalDrive("usb", "Clé USB", folder.newFolder("usb"), hasBin = true)))
-        site = Site(host)
+        site = Site(host, clock = { now })
         server = HttpServer(0) { site.answer(it) }
         server.start()
         folder.root.resolve("dehors.txt").writeText("secret")
@@ -110,12 +117,93 @@ class WebTest {
         assertEquals(404, ask("GET", "/dav/").code)
     }
 
-    @Test fun wrong_codes_close_the_door_and_change_the_code() {
-        val first = site.code
-        val wrong = if (first == "0000") "0001" else "0000"
-        repeat(5) { assertEquals(401, post("/api/login", """{"code":"$wrong"}""").code) }
-        assertEquals(429, post("/api/login", """{"code":"${site.code}"}""").code)
-        assertEquals(429, post("/api/login", """{"code":"$first"}""").code)
+    private fun login(code: String, word: String = "", keep: Boolean = false) = post("/api/login", """{"code":"$code","word":"$word","keep":$keep}""")
+    private fun wrong() = generateSequence(0) { it + 1 }.map { "%06d".format(it) }.first { c -> (-1L..1L).none { Totp.code(site.seed, Totp.turn(now) + it) == c } }
+
+    @Test fun wrong_codes_close_the_door_then_turn_everything_off() {
+        var siege = 0
+        site.onSiege = { siege++ }
+        repeat(4) {
+            repeat(5) { assertEquals(401, login(wrong()).code) }
+            assertEquals(429, login(site.code).code)
+            now += 31_000
+        }
+        assertEquals(1, siege)
+        assertEquals(200, login(site.code).code)
+    }
+
+    @Test fun a_code_is_good_for_one_use_and_a_short_time() {
+        val old = site.code
+        now += 30_000
+        assertEquals(200, login(old).code)
+        assertEquals(401, login(old).code)
+        assertEquals(200, login(site.code.chunked(3).joinToString(" ")).code)
+        val late = site.code.also { now += 60_000 }
+        assertEquals(401, login(late).code)
+    }
+
+    @Test fun the_password_is_asked_with_the_code() {
+        site.word = "un long mot de passe"
+        assertTrue("\"word\":true" in ask("GET", "/api/door").text)
+        assertEquals(401, login(site.code).code)
+        assertEquals(401, login(site.code, "un long mot").code)
+        assertEquals(401, login(wrong(), site.word).code)
+        // The mistakes above did not use up the code.
+        assertEquals(200, login(site.code, site.word).code)
+    }
+
+    @Test fun a_known_computer_comes_back_without_a_code() {
+        assertFalse("not offered" , login(site.code, keep = true).headers["Set-Cookie"]!!.contains("Max-Age"))
+        assertTrue(host.kept.isEmpty())
+        now += 30_000
+        site.remember = true
+        val got = login(site.code, keep = true)
+        val cookie = got.headers["Set-Cookie"]!!
+        assertTrue("Max-Age=2592000" in cookie)
+        key = cookie.substringAfter("explorer=").substringBefore(';')
+        assertFalse("only a print is kept", key in host.kept.keys)
+        site.renew()
+        assertEquals(200, ask("GET", "/api/state").code)
+        // The print itself opens nothing.
+        val real = key
+        key = host.kept.keys.first()
+        assertEquals(401, ask("GET", "/api/state").code)
+        key = real
+        site.remember = false
+        assertEquals(401, ask("GET", "/api/state").code)
+        site.remember = true
+        assertEquals(200, post("/api/logout", "{}").code)
+        assertEquals(401, ask("GET", "/api/state").code)
+    }
+
+    @Test fun the_background_is_chosen_from_the_list() {
+        enter()
+        assertEquals(200, post("/api/wall", """{"name":"dunes"}""").code)
+        assertEquals("dunes", host.wall)
+        for (name in listOf("photo", "../../x", "")) assertEquals(400, post("/api/wall", """{"name":"$name"}""").code)
+        assertEquals(404, ask("GET", "/wall").code)
+        host.photo = 5
+        assertEquals(200, post("/api/wall", """{"name":"photo"}""").code)
+        assertEquals(3, ask("GET", "/wall").bytes.size)
+        // Before the code, nobody learns that there is a photo.
+        assertTrue("\"wall\":\"lagon\"" in ask("GET", "/api/door").text)
+        key = ""
+        assertEquals(401, post("/api/wall", """{"name":"lagon"}""").code)
+        for (name in Site.WALLS) assertEquals(200, ask("GET", "/web/$name.webp").code)
+    }
+
+    @Test fun nothing_answers_once_shut() {
+        enter()
+        site.remember = true
+        host.keep(Site.mark(key), "")
+        site.shut()
+        assertEquals(401, ask("GET", "/api/state").code)
+    }
+
+    @Test fun browsers_are_named() {
+        assertEquals("Edge, Windows", Site.browser("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0"))
+        assertEquals("Safari, Mac", Site.browser("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18 Safari/605.1.15"))
+        assertEquals("Navigateur", Site.browser(""))
     }
 
     @Test fun nothing_outside_the_drive_can_be_reached() {
@@ -287,7 +375,8 @@ class WebTest {
     /** The drive that the app itself uses for WebDAV servers, against the server of the app. */
     @Test fun the_network_drive_works() {
         site.dav = true
-        val dav = DavDrive(Server("t", Protocol.DAV, "Test", "127.0.0.1", server.actual, "moi", "", "dav", false, ""), site.code)
+        site.word = "mot de passe du lecteur"
+        val dav = DavDrive(Server("t", Protocol.DAV, "Test", "127.0.0.1", server.actual, "moi", "", "dav", false, ""), site.word)
         assertEquals(setOf("Stockage interne", "Clé USB"), dav.list("").map { it.name }.toSet())
         dav.makeDir("Stockage interne/dos sier")
         dav.write("Stockage interne/dos sier/été & (b).txt").use { it.write("bonjour".encodeToByteArray()) }
@@ -306,20 +395,22 @@ class WebTest {
     /** Copies with curl's Digest answer, as Windows signs. */
     @Test fun the_network_drive_accepts_digest_and_copies() {
         site.dav = true
+        site.word = "mot de passe du lecteur"
         root.resolve("a.txt").writeText("x")
         val base = "http://127.0.0.1:${server.actual}/dav/Stockage%20interne"
         fun curl(code: String, vararg more: String): String {
             val p = try { ProcessBuilder("curl", "-s", "--noproxy", "*", "-o", "/dev/null", "-w", "%{http_code}", "--digest", "-u", "moi:$code", *more).start() } catch (_: java.io.IOException) { assumeTrue("curl absent", false); error("") }
             return p.inputStream.readBytes().decodeToString().also { p.waitFor() }
         }
-        assertEquals("201", curl(site.code, "-X", "COPY", "-H", "Destination: $base/b.txt", "$base/a.txt"))
-        assertEquals("412", curl(site.code, "-X", "COPY", "-H", "Destination: $base/b.txt", "-H", "Overwrite: F", "$base/a.txt"))
-        assertEquals("201", curl(site.code, "-X", "MOVE", "-H", "Destination: /dav/${"Clé USB".escaped()}/c.txt", "$base/b.txt"))
+        assertEquals("201", curl(site.word, "-X", "COPY", "-H", "Destination: $base/b.txt", "$base/a.txt"))
+        assertEquals("412", curl(site.word, "-X", "COPY", "-H", "Destination: $base/b.txt", "-H", "Overwrite: F", "$base/a.txt"))
+        assertEquals("201", curl(site.word, "-X", "MOVE", "-H", "Destination: /dav/${"Clé USB".escaped()}/c.txt", "$base/b.txt"))
         assertEquals("x", folder.root.resolve("usb/c.txt").readText())
         assertEquals(setOf("a.txt"), root.list()!!.filter { it != Bin.FOLDER }.toSet())
         assertEquals("401", curl("faux", "$base/a.txt"))
-        assertEquals("403", curl(site.code, "-X", "DELETE", "$base/"))
-        assertEquals("403", curl(site.code, "-X", "MOVE", "-H", "Destination: $base/a.txt", "$base/a.txt"))
+        assertEquals("the code is not enough", "401", curl(site.code, "$base/a.txt"))
+        assertEquals("403", curl(site.word, "-X", "DELETE", "$base/"))
+        assertEquals("403", curl(site.word, "-X", "MOVE", "-H", "Destination: $base/a.txt", "$base/a.txt"))
     }
 
     /** Not a check: keeps the page open for a real browser. WEB_DEMO names a folder with « phone » and « usb ». */
@@ -331,8 +422,13 @@ class WebTest {
         site.gifts = listOf("Download/Film.mp4", "DCIM/Camera/Photo 1.jpg", "Documents").mapNotNull { p -> phone.stat(p)?.let { Gift(phone, p, it) } }
         HttpServer(18080) { site.answer(it) }.use {
             it.start()
-            dir.resolve("code").writeText("${site.code} ${site.token} ${it.actual}")
-            while (!dir.resolve("stop").exists()) { site.readOnly = dir.resolve("readonly").exists(); Thread.sleep(200) }
+            site.remember = true
+            while (!dir.resolve("stop").exists()) { 
+                site.readOnly = dir.resolve("readonly").exists()
+                site.word = dir.resolve("word").takeIf { f -> f.exists() }?.readText().orEmpty()
+                dir.resolve("code").writeText("${site.code} ${site.token} ${it.actual}")
+                Thread.sleep(500)
+             }
         }
     }
 }

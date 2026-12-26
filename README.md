@@ -10,7 +10,7 @@ dans la même fenêtre. Usage personnel, sans compte ni publicité, et rien n'es
 | **Fichiers** | copier, déplacer, renommer, compresser, chercher, récents, favoris, corbeille (30 jours par défaut) |
 | **Vue façon Windows** | volet, colonnes triables, onglets, double panneau, paysage |
 | **Lecteurs** | images, vidéos, musique, PDF, texte avec éditeur, archives, SWF avec [Ruffle](https://ruffle.rs) |
-| **Accès PC** | un bureau complet dans le navigateur du PC, avec un code neuf à chaque démarrage, ou un lecteur réseau WebDAV |
+| **Accès PC** | un bureau complet dans le navigateur du PC, avec un code à 6 chiffres qui change toutes les 30 secondes, ou un lecteur réseau pour Windows |
 | **Vers un téléphone** | un QR code à scanner, sans rien installer sur l'autre appareil |
 | **Réseau** | partages Windows et NAS (SMB), SFTP, FTP et FTPS, WebDAV |
 | **USB** | clés et disques FAT32 et exFAT par Android, disques Windows en NTFS en lecture seule par Explorer |
@@ -45,11 +45,27 @@ L'appli n'a ni service d'accessibilité, ni accès aux notifications.
 | Voir les applications installées | la page *Applis*, et savoir si un APK sert encore |
 | Internet et réseau | Accès PC, réseau, cloud. Aucune statistique, aucune publicité |
 | Notifications | suivre et arrêter une copie ou l'Accès PC |
+| Localisation, « Toujours autoriser » | lire le nom du Wi-Fi, auquel Android la rattache. Demandée seulement si l'allumage automatique est activé ; aucune position n'est lue |
+| Batterie sans restriction | allumer l'accès quand l'appli est fermée. Même condition |
+| Démarrage avec le téléphone | reprendre l'allumage automatique après un redémarrage |
 
 ## Accès PC
 
-Le téléphone et le PC doivent être sur le même Wi-Fi. Le code change à chaque démarrage, cinq
-erreurs bloquent l'entrée un moment, et l'accès s'éteint seul après 15 minutes sans activité.
+Le téléphone et le PC doivent être sur le même Wi-Fi.
+
+- **Code** : 6 chiffres, un nouveau toutes les 30 secondes (TOTP, RFC 6238), affiché dans l'appli et
+  dans une appli MFA si on y ajoute la clé. Il ne sert qu'une fois. Cinq erreurs bloquent l'entrée
+  30 secondes, vingt éteignent l'accès.
+- **Mot de passe fixe**, en option : demandé en plus du code. Il est aussi la seule clé du lecteur
+  réseau de Windows, qui ne sait pas suivre un code.
+- **PC connu** : la case « Se souvenir de ce PC » évite de s'identifier pendant 30 jours. On oublie un
+  PC depuis le téléphone.
+- **Fond** : Lagon, Braise, Dunes, ou une photo du téléphone. Les trois dessins viennent de formules,
+  dans `outils/fonds.py`.
+- **Allumage automatique**, en option : sur les Wi-Fi choisis, et jusqu'à ce qu'on les quitte. Le nom
+  d'un Wi-Fi peut s'imiter : le code reste demandé.
+
+Hors des Wi-Fi choisis, l'accès s'éteint seul après 15 minutes sans activité.
 
 La page passe en `http`, donc **sans chiffrement** : à garder pour un réseau de confiance, pas pour
 le Wi-Fi d'un hôtel.

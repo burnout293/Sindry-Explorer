@@ -138,32 +138,46 @@ function desk() {
 function menu() {
   let m = pc.querySelector('.start'); if (!P.start) { if (m) m.remove(); return bar(); }
   if (!m) { m = document.createElement('div'); m.className = 'start'; pc.append(m); }
-  m.innerHTML = `<div class="field" style="margin:0">${I('search')}<input id="sq" placeholder="Chercher un fichier du téléphone" aria-label="Chercher un fichier" autocomplete="off"></div><div id="sr"></div><div class="f"><span class="p" style="margin:0">Session ouverte par code</span><button class="cb" data-t="out">${I('log-out')}Fermer la session</button></div>`;
+  m.innerHTML = `<div class="field" style="margin:0">${I('search')}<input id="sq" placeholder="Chercher un fichier du téléphone" aria-label="Chercher un fichier" autocomplete="off"></div><div id="sr"></div><div class="f"><button class="cb" data-t="walls">${I('image')}Changer le fond</button><button class="cb" data-t="out">${I('log-out')}Fermer la session</button></div>`;
   tiles(); $('sq').focus(); bar();
 }
 const tiles = () => { const p = P.state.drives[0]; $('sr').innerHTML = `<div class="tiles">${[[p.id + '|', 'smartphone', 'Téléphone'], ...KNOWN.map(([a, i, t]) => [p.id + '|' + a, i, t]), [p.id + '|Music', 'music', 'Musique'], ...P.state.drives.slice(1, 3).map(d => [d.id + '|', DRIVEICON(d.id), d.name]), ['bin', 'trash-2', 'Corbeille']].map(d => `<button class="tile" data-desk="${esc(d[0])}">${I(d[1])}${esc(d[2])}</button>`).join('')}</div>`; };
 const spot = v => { const i = v.lastIndexOf('|'); return { d: v.slice(0, i), p: v.slice(i + 1) }; };
 function openDesk(v) { P.start = false; menu(); v === 'bin' ? add({ bin: true, by: 'd', up: false, w: 600, h: 360 }) : add({ tabs: [spot(v)], t: 0 }); }
 
-function login(text) {
+let DOOR = { word: false, remember: false, wall: 'lagon' };
+async function login(text, code) {
   P.in = false; P.wins = []; document.body.dataset.style = 'GLASS';
-  pc.innerHTML = `<div class="wall"></div><form class="login" id="login"><div>${APPICON}<h3>Sindry Explorer</h3><p class="p">Tape le code affiché sur le téléphone.</p><input id="code" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Code"><p class="p" id="cerr" role="alert" style="margin:10px 0 0">${esc(text || '')}</p><button class="btn main">Entrer</button></div></form>`;
-  $('code').focus();
+  try { DOOR = await api('/api/door'); } catch { /* the message below says enough */ }
+  pc.innerHTML = `<div class="wall" id="wall"></div><form class="login" id="login"><div>${APPICON}<h3>Sindry Explorer</h3><p class="p">Tape le code à 6 chiffres affiché dans Explorer ou dans ton appli MFA${DOOR.word ? ', et ton mot de passe' : ''}.</p><input id="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" aria-label="Code à 6 chiffres" value="${esc(code || '')}">${DOOR.word ? '<input id="word" class="word" type="password" autocomplete="off" placeholder="Mot de passe" aria-label="Mot de passe">' : ''}${DOOR.remember ? '<label><input type="checkbox" id="keep">Se souvenir de ce PC pendant 30 jours</label>' : ''}<p class="p" id="cerr" role="alert" style="margin:10px 0 0">${esc(text || '')}</p><button class="btn main">Entrer</button></div></form>`;
+  paper(DOOR.wall); $(code && DOOR.word ? 'word' : 'code').focus();
 }
 onClosed = text => { if (P.in) login(text); };
 async function enter(code) {
-  try { await api('/api/login', { code }); await start(); } catch (e) { if (!$('cerr')) login(); $('cerr').textContent = e.message; const c = $('code'); c.value = ''; c.focus(); }
+  try { await api('/api/login', { code, word: $('word') ? $('word').value : '', keep: !!($('keep') && $('keep').checked) }); await start(); } catch (e) { if (!$('cerr')) await login(); $('cerr').textContent = e.message; const c = $('code'); c.value = ''; c.focus(); }
+}
+// Le fond choisi sur le téléphone, ou ici.
+const WALLS = [['lagon', 'Lagon'], ['braise', 'Braise'], ['dunes', 'Dunes']];
+const wallUrl = (n, photo) => n === 'photo' ? '/wall?v=' + photo : `web/${n}.webp`;
+function paper(n, photo) {
+  const u = wallUrl(n, photo), e = $('wall'); if (!e || e.dataset.u === u) return; e.dataset.u = u;
+  const w = new Image(); w.onload = () => { if ($('wall') === e && e.dataset.u === u) e.style.backgroundImage = `url(${u})`; }; w.src = u;
+}
+function walls() {
+  const s = P.state, all = [...WALLS, ...(s.photo > 0 ? [['photo', 'Ma photo']] : [])];
+  dialog(`<h3>Fond de la page</h3><p class="p">Pour mettre une de tes photos, passe par Accès PC sur le téléphone.</p><div class="walls">${all.map(([n, t]) => `<button data-a="${n}" aria-pressed="${s.wall === n}"><i style="background-image:url(${wallUrl(n, s.photo)})"></i>${t}</button>`).join('')}</div><div class="btns">${btn('close', 'Fermer')}</div>`,
+    Object.fromEntries(all.map(([n]) => [n, async () => { try { await api('/api/wall', { name: n }); P.state.wall = n; paper(n, P.state.photo); } catch (e) { oops(e); } }])));
 }
 async function start() {
   P.state = await api('/api/state'); P.in = true; P.version = P.state.version; wear(P.state);
   pc.innerHTML = `<div class="wall" id="wall"></div><div class="desk" id="desk"></div><div id="wins"></div><div id="strips" style="position:absolute;right:14px;bottom:70px;display:grid;gap:8px;z-index:5003"></div><div class="task" id="task"></div><div class="toast" id="toast" role="status"></div>`;
-  const w = new Image(); w.onload = () => { const e = $('wall'); if (e) e.style.backgroundImage = `url(${w.src})`; }; w.src = '/wall';
+  paper(P.state.wall, P.state.photo);
   desk(); bar(); add({ tabs: [{ d: P.state.drives[0].id, p: 'Download' }], t: 0 });
 }
 setInterval(async () => {
   if (!P.in || document.hidden) return;
   try {
-    const s = await api('/api/state'), old = P.state; P.state = s; wear(s);
+    const s = await api('/api/state'), old = P.state; P.state = s; wear(s); paper(s.wall, s.photo);
     if (JSON.stringify(s.drives) !== JSON.stringify(old.drives)) { P.kids = {}; desk(); }
     if (s.version !== P.version || s.readOnly !== old.readOnly) { P.version = s.version; P.kids = {}; reload(); }
     bar();
@@ -264,7 +278,7 @@ pc.addEventListener('click', e => {
   if (!P.in || e.target.closest('.dlg,.toast,.xf')) return;
   const ctx = pc.querySelector('.ctx'); if (ctx && !ctx.contains(e.target)) ctx.remove();
   const t = e.target.closest('[data-t]'), d = e.target.closest('[data-desk]'), hit = e.target.closest('[data-hit]');
-  if (t) { const v = t.dataset.t; if (v === 'start') { P.start = !P.start; menu(); } else if (v === 'out') api('/api/logout', {}).finally(() => login('Session fermée.')); else { const w = W(v.slice(2)); if (w === topWin()) w.min = true; else { w.min = false; w.z = ++P.z; } place(w); bar(); } return; }
+  if (t) { const v = t.dataset.t; if (v === 'walls') { P.start = false; menu(); walls(); } else if (v === 'start') { P.start = !P.start; menu(); } else if (v === 'out') api('/api/logout', {}).finally(() => login('Session fermée.')); else { const w = W(v.slice(2)); if (w === topWin()) w.min = true; else { w.min = false; w.z = ++P.z; } place(w); bar(); } return; }
   // One click opens; the second of a double click, a habit from Windows, must not open it again.
   if (d) return e.detail > 1 ? undefined : openDesk(d.dataset.desk);
   if (hit) { const l = spot(hit.dataset.hit), n = last(l.p); P.start = false; menu(); add({ tabs: [{ d: l.d, p: parent(l.p) }], t: 0, sel: new Set([n]) }); return; }
@@ -329,6 +343,7 @@ addEventListener('beforeunload', e => { if (P.busy || P.wins.some(w => w.dirty))
 // Le QR code du téléphone porte le code après le « # » : il n'est jamais envoyé dans une adresse.
 (async () => {
   const code = location.hash.slice(1); if (code) history.replaceState(null, '', '/');
-  if (code) return enter(code);
-  try { await start(); } catch (e) { login(e.status === 401 ? '' : e.message); }
+  try { await start(); return; } catch (e) { if (!code) return login(e.status === 401 ? '' : e.message); }
+  // Avec un mot de passe, le code du QR code ne suffit pas.
+  await login('', code); if (!DOOR.word) enter(code);
 })();

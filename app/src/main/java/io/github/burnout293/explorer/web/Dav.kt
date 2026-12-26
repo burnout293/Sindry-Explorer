@@ -143,7 +143,7 @@ class Dav(private val site: Site, private val host: Host) {
         val given = request.header("authorization") ?: return false
         if (given.startsWith("Basic ", true)) {
             val pair = try { String(java.util.Base64.getDecoder().decode(given.substring(6).trim())) } catch (_: IllegalArgumentException) { return false }
-            return site.attempt { Site.same(pair.substringAfter(':'), it) }
+            return site.davAttempt { Site.same(pair.substringAfter(':'), it) }
         }
         if (!given.startsWith("Digest ", true)) return false
         val parts = Regex("(\\w+)=(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^\\s,]+))").findAll(given.substring(7)).associate { it.groupValues[1].lowercase() to it.groupValues[2].ifEmpty { it.groupValues[3] } }
@@ -151,7 +151,7 @@ class Dav(private val site: Site, private val host: Host) {
         if (parts["nonce"] != nonce) return false
         val user = parts["username"].orEmpty().replace("\\\\", "\\")
         val b = md5("${request.method}:${parts["uri"]}")
-        return site.attempt { code ->
+        return site.davAttempt { code ->
             val a = md5("$user:$REALM:$code")
             val wanted = if (parts["qop"] != null) md5("$a:$nonce:${parts["nc"]}:${parts["cnonce"]}:${parts["qop"]}:$b") else md5("$a:$nonce:$b")
             Site.same(parts["response"].orEmpty(), wanted)

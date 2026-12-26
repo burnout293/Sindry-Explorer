@@ -32,4 +32,29 @@ data class Config(
     val favourites: List<Place> = emptyList(),
     /** The quick settings tiles that are in the panel of Android, by name. */
     val tiles: Set<String> = emptySet(),
+    val pc: PcConfig = PcConfig(),
+)
+
+/** How long the PC page stays on, once turned on by a chosen Wi-Fi. */
+enum class Stay(val label: String, val minutes: Int) { WIFI("Tant que ce Wi-Fi est là", 0), QUARTER("15 min sans activité", 15), HOUR("1 h sans activité", 60), HOURS("4 h sans activité", 240) }
+
+/** A computer that stays known; [mark] is only a print of its key. */
+@Serializable
+data class KnownPc(val mark: String, val name: String, val until: Long)
+
+@Serializable
+data class PcConfig(
+    val wall: String = "lagon",
+    /** When the picture was chosen; 0 without one. */
+    val photo: Long = 0,
+    val readOnly: Boolean = false,
+    val dav: Boolean = false,
+    /** Key of the codes and password of the owner, encrypted by the phone: see Safe. */
+    val seed: String = "",
+    val word: String = "",
+    val remember: Boolean = true,
+    val known: List<KnownPc> = emptyList(),
+    val auto: Boolean = false,
+    val wifis: List<String> = emptyList(),
+    val stay: Stay = Stay.WIFI,
 )

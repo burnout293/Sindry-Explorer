@@ -1,23 +1,32 @@
 package io.github.burnout293.explorer
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.service.quicksettings.TileService
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.RequiresApi
+import androidx.core.net.toUri
 import io.github.burnout293.explorer.tiles.Quick
 import io.github.burnout293.explorer.tiles.Wish
 import io.github.burnout293.explorer.ui.Root
 import io.github.burnout293.explorer.ui.Shell
+import io.github.burnout293.explorer.web.Need
 import java.util.function.Consumer
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -38,7 +47,18 @@ class MainActivity : ComponentActivity() {
     /** What a tile asked for, until the app is unlocked and may see the files. */
     val wish = MutableStateFlow<Wish?>(null)
     private var away = false
-    private val asker = registerForActivityResult(RequestMultiplePermissions()) { onResume() }
+    private val asker = registerForActivityResult(RequestMultiplePermissions()) {
+        onResume()
+        askNext()
+    }
+    private val settler = registerForActivityResult(StartActivityForResult()) { askNext() }
+    private val photographer = registerForActivityResult(PickVisualMedia()) { if (it != null) onPhoto(it) }
+
+    /** What to do with the picture chosen for the page of the computer. */
+    var onPhoto: (Uri) -> Unit = {}
+
+    /** What is left to ask for the automatic start, each once: a refusal is not asked again. */
+    private var needs = emptyList<Need>()
     private val unlocker = registerForActivityResult(StartActivityForResult()) { if (it.resultCode == RESULT_OK) locked.value = false }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -131,6 +151,35 @@ class MainActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         val request = getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Sindry Explorer", null)
         if (request == null) locked.value = false else unlocker.launch(request)
+    }
+
+    fun pickPhoto(then: (Uri) -> Unit) {
+        onPhoto = then
+        photographer.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+    }
+
+    fun ask(all: List<Need>) {
+        needs = all
+        askNext()
+    }
+
+    @SuppressLint("BatteryLife") // Asked only for the automatic start, that Android forbids otherwise.
+    private fun askNext() {
+        val need = needs.firstOrNull() ?: return
+        needs = needs.drop(1)
+        val missing = app.arrival.missing()
+        when {
+            // Android gives the wide permission only after the narrow one.
+            need == Need.ALWAYS && Need.ALWAYS in missing && Build.VERSION.SDK_INT >= 29 -> asker.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            need !in missing -> askNext()
+            need == Need.LOCATION -> asker.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            else -> try {
+                settler.launch(if (need == Need.GPS) Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS) else Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
+            } catch (_: ActivityNotFoundException) {
+                shell.say("Cet écran n’existe pas sur ce téléphone")
+                askNext()
+            }
+        }
     }
 
     @RequiresApi(31)
