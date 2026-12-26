@@ -24,9 +24,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.burnout293.explorer.BuildConfig
@@ -50,6 +53,7 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +86,8 @@ fun SettingsPage() {
         Choices(listOf(7 to "7 jours", 30 to "30 jours", 0 to "Jamais vidée"), config.binDays) { v -> store.edit { it.copy(binDays = v) } }
         Heading("Sécurité")
         SwitchLine("Verrouiller Explorer avec l’empreinte ou le code", config.lock) { v -> store.edit { it.copy(lock = v) } }
+        Heading("Volet d’Android")
+        Line(R.drawable.g_layout_grid, "Tuiles rapides", "Accès PC, recherche, téléchargements et d’autres") { actions.shell.go(Page.Tiles) }
         Heading("Système")
         SwitchLine("Accès root", config.root) { on ->
             if (!on) {
@@ -167,7 +173,15 @@ fun FindPage(page: Page.Find) {
     val hits = remember { mutableStateListOf<Pair<Place, Entry>>() }
     var busy by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (shell.query.isEmpty()) focus.requestFocus() }
+    val window = LocalWindowInfo.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (shell.query.isNotEmpty()) return@LaunchedEffect
+        focus.requestFocus()
+        // Just opened from a tile, the app is not in front yet: the keyboard would stay hidden.
+        snapshotFlow { window.isWindowFocused }.first { it }
+        keyboard?.show()
+    }
     LaunchedEffect(shell.query, kind, config.hidden) {
         hits.clear()
         busy = false

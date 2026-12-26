@@ -66,6 +66,18 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
     val look = remember(config.style, accent, canBlur) { Look.of(config.style, accent, canBlur) }
 
     LaunchedEffect(config.style, canBlur) { activity.blur(config.style == LookStyle.GLASS && canBlur) }
+    val wish by activity.wish.collectAsState()
+    LaunchedEffect(wish, locked, allowed, shell.page) {
+        val asked = wish
+        if (asked == null || locked || !allowed) return@LaunchedEffect
+        // Android may start the page behind the lock screen: nothing must turn on there.
+        while (activity.phoneLocked()) delay(250)
+        val late = System.currentTimeMillis() > asked.until
+        // A text not saved yet is asked about first; the wish goes on when its page is left.
+        if (!late && shell.stay?.invoke() == true) return@LaunchedEffect
+        activity.wish.value = null
+        if (!late) actions.grant(asked)
+    }
     BackHandler { if (!shell.back()) activity.moveTaskToBack(true) }
 
     CompositionLocalProvider(LocalConfig provides config, LocalLook provides look, LocalActions provides actions) {
@@ -97,6 +109,7 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
                                     Page.Clean -> CleanPage()
                                     is Page.Sweep -> SweepPage(page.what)
                                     Page.Cloud -> io.github.burnout293.explorer.cloud.CloudPage()
+                                    Page.Tiles -> io.github.burnout293.explorer.tiles.TilesPage()
                                     Page.Licences -> LicencesPage()
                                     Page.Usb -> io.github.burnout293.explorer.usb.UsbPage()
                                     Page.Trash -> TrashPage()

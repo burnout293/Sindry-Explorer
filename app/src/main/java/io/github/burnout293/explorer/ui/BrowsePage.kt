@@ -114,7 +114,8 @@ private fun PaneView(pane: Pane, index: Int, modifier: Modifier) {
             }
         }
     }
-    val listing = remember(raw, config.sort, config.down, config.hidden) { raw?.let { Listing(it.place, it.entries.arranged(config.sort, config.down, config.hidden), it.trouble) } }
+    val (sort, down) = pane.order(config)
+    val listing = remember(raw, sort, down, config.hidden) { raw?.let { Listing(it.place, it.entries.arranged(sort, down, config.hidden), it.trouble) } }
     LaunchedEffect(listing) {
         pane.listing = listing
         // What was selected may have gone since.
@@ -180,10 +181,10 @@ private fun Entries(listing: Listing, pane: Pane, active: Boolean, open: (Entry)
             @Composable fun RowScope.cell(text: String, width: Int, end: Boolean = false) = Text(text, Modifier.width(width.dp), style = Type.small, color = look.dim, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (end) TextAlign.End else TextAlign.Start)
             Column {
                 Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    ColumnTitle(SortBy.NAME, Modifier.weight(1f))
-                    if (dates) ColumnTitle(SortBy.DATE, Modifier.width(112.dp))
-                    if (types) ColumnTitle(SortBy.TYPE, Modifier.width(108.dp))
-                    ColumnTitle(SortBy.SIZE, Modifier.width(68.dp), end = true)
+                    ColumnTitle(pane, SortBy.NAME, Modifier.weight(1f))
+                    if (dates) ColumnTitle(pane, SortBy.DATE, Modifier.width(112.dp))
+                    if (types) ColumnTitle(pane, SortBy.TYPE, Modifier.width(108.dp))
+                    ColumnTitle(pane, SortBy.SIZE, Modifier.width(68.dp), end = true)
                 }
                 Rule()
                 LazyColumn(Modifier.fillMaxSize(), pane.list(place), contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -203,16 +204,20 @@ private fun Entries(listing: Listing, pane: Pane, active: Boolean, open: (Entry)
 }
 
 @Composable
-private fun ColumnTitle(by: SortBy, modifier: Modifier, end: Boolean = false) {
+private fun ColumnTitle(pane: Pane, by: SortBy, modifier: Modifier, end: Boolean = false) {
     val actions = LocalActions.current
     val config = LocalConfig.current
-    val on = config.sort == by
+    val (sort, down) = pane.order(config)
+    val on = sort == by
     Row(
-        modifier.heightIn(min = 44.dp).clickable(onClickLabel = "Trier", role = Role.Button) { actions.app.store.edit { it.copy(sort = by, down = if (on) !it.down else by == SortBy.DATE || by == SortBy.SIZE) } },
+        modifier.heightIn(min = 44.dp).clickable(onClickLabel = "Trier", role = Role.Button) {
+            pane.fresh = null
+            actions.app.store.edit { it.copy(sort = by, down = if (on) !down else by == SortBy.DATE || by == SortBy.SIZE) }
+        },
         if (end) Arrangement.End else Arrangement.Start, Alignment.CenterVertically,
     ) {
         Text(by.label, style = Type.small.copy(fontWeight = Type.label.fontWeight), maxLines = 1)
-        if (on) Glyph(if (config.down) R.drawable.g_chevron_down else R.drawable.g_chevron_up, if (config.down) "Décroissant" else "Croissant", size = 16.dp)
+        if (on) Glyph(if (down) R.drawable.g_chevron_down else R.drawable.g_chevron_up, if (down) "Décroissant" else "Croissant", size = 16.dp)
     }
 }
 

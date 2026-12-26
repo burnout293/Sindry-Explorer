@@ -32,7 +32,6 @@ import okio.Pipe
 import okio.buffer
 import org.w3c.dom.Element
 
-/** A NAS, a Nextcloud, or any server of files over the web. */
 /** Whether a server answers without encryption where https was expected. It is told nothing but "/". */
 fun speaksPlainHttp(host: String, port: Int): Boolean = try {
     Socket().use { s ->
@@ -48,6 +47,7 @@ fun speaksPlainHttp(host: String, port: Int): Boolean = try {
     false
 }
 
+/** A NAS, a Nextcloud, or any server of files over the web. */
 class DavDrive(private val server: Server, password: String) : Drive, Closeable {
     override val id = server.driveId
     override val name = server.name

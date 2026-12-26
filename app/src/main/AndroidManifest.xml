@@ -45,11 +45,45 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- A long press on a tile. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <service android:name=".jobs.JobService" android:exported="false" android:foregroundServiceType="dataSync" />
 
         <service android:name=".web.AccessService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+
+        <!-- Tiles of the quick settings. These names must never change: Android would drop the tiles. -->
+        <service android:name=".tiles.PcTile" android:exported="true" android:icon="@drawable/t_pc" android:label="@string/tile_pc" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+        <service android:name=".tiles.SendTile" android:exported="true" android:icon="@drawable/t_send" android:label="@string/tile_send" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
+        <service android:name=".tiles.FindTile" android:exported="true" android:icon="@drawable/t_find" android:label="@string/tile_find" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service android:name=".tiles.DownloadsTile" android:exported="true" android:icon="@drawable/t_downloads" android:label="@string/tile_downloads" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service android:name=".tiles.CleanTile" android:exported="true" android:icon="@drawable/t_clean" android:label="@string/tile_clean" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

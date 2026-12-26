@@ -17,6 +17,7 @@ dans la même fenêtre. Usage personnel, sans compte ni publicité, et rien n'es
 | **Cloud** | Google Drive, OneDrive, Dropbox, avec tes propres identifiants |
 | **Applis** | installer un APK, un APKS ou un XAPK, voir les permissions avant, extraire l'APK d'une appli |
 | **Nettoyage** | gros fichiers, doublons au contenu identique, dossiers vides, APK déjà installés |
+| **Tuiles rapides** | Accès PC, envoyer par QR, chercher, téléchargements, nettoyage, dans le volet d'Android |
 | **Root** | système en lecture seule par défaut, écriture à activer soi-même |
 
 ## Installer
@@ -87,6 +88,7 @@ s'ils sont présents, et passe son tour sinon. La clé de signature n'est jamais
 | `web/` | serveur de l'Accès PC. La page elle-même est dans `assets/web/` |
 | `jobs/` | tâches longues, qui continuent quand on quitte l'appli |
 | `view/` | lecteurs et éditeur |
+| `tiles/` | tuiles des Réglages rapides. Le nom de ces classes ne change plus |
 | `ui/` | pages, panneaux et style commun aux applis Sindry |
 | `data/`, `system/` | configuration en un seul fichier JSON, stockage, applis, secrets chiffrés |
 

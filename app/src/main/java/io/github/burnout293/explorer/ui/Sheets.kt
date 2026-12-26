@@ -117,11 +117,17 @@ fun NameSheet(title: String, value: String, onName: (String, (String) -> Unit) -
 fun DisplaySheet() {
     val actions = LocalActions.current
     val config by actions.app.store.config.collectAsState()
+    val pane = actions.shell.pane
+    val (sort, down) = pane.order(config)
+    fun order(by: SortBy, back: Boolean) {
+        pane.fresh = null
+        actions.app.store.edit { it.copy(sort = by, down = back) }
+    }
     SheetBody("Affichage") {
         Column(Modifier.padding(top = 10.dp)) { Choices(ViewAs.entries.map { it to it.label }, config.view) { v -> actions.app.store.edit { it.copy(view = v) } } }
         Heading("Trier par")
-        Choices(SortBy.entries.map { it to it.label }, config.sort) { v -> actions.app.store.edit { it.copy(sort = v, down = v == SortBy.DATE || v == SortBy.SIZE) } }
-        SwitchLine("Ordre inverse", config.down) { v -> actions.app.store.edit { it.copy(down = v) } }
+        Choices(SortBy.entries.map { it to it.label }, sort) { v -> order(v, v == SortBy.DATE || v == SortBy.SIZE) }
+        SwitchLine("Ordre inverse", down) { v -> order(sort, v) }
         SwitchLine("Fichiers cachés", config.hidden) { v -> actions.app.store.edit { it.copy(hidden = v) } }
     }
 }

@@ -1,8 +1,11 @@
 package io.github.burnout293.explorer
 
 import android.app.KeyguardManager
+import android.content.ComponentName
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -11,6 +14,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.annotation.RequiresApi
+import io.github.burnout293.explorer.tiles.Quick
+import io.github.burnout293.explorer.tiles.Wish
 import io.github.burnout293.explorer.ui.Root
 import io.github.burnout293.explorer.ui.Shell
 import java.util.function.Consumer
@@ -29,6 +34,10 @@ class MainActivity : ComponentActivity() {
 
     /** Locked until the fingerprint or the code is given, when the user asked for it. */
     val locked = MutableStateFlow(false)
+
+    /** What a tile asked for, until the app is unlocked and may see the files. */
+    val wish = MutableStateFlow<Wish?>(null)
+    private var away = false
     private val asker = registerForActivityResult(RequestMultiplePermissions()) { onResume() }
     private val unlocker = registerForActivityResult(StartActivityForResult()) { if (it.resultCode == RESULT_OK) locked.value = false }
 
@@ -38,12 +47,60 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         if (Build.VERSION.SDK_INT >= 31) watchBlur()
         locked.value = app.store.config.value.lock
+        if (savedInstanceState == null) heed(intent)
         setContent { Root(this, app) }
         if (locked.value) unlock()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // A tile must not find the door open because the app was unlocked earlier.
+        if (heed(intent) && away && app.store.config.value.lock) {
+            locked.value = true
+            unlock()
+        }
+    }
+
+    /** Only a ticket can turn something on. A long press on a tile comes from Android without one: it just shows a page. */
+    private fun heed(intent: Intent): Boolean {
+        // Coming back from the recent apps brings the old request again.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        val asked = intent.getStringExtra(TICKET)?.let(app.tickets::take) ?: if (intent.action != TileService.ACTION_QS_TILE_PREFERENCES) null else {
+            @Suppress("DEPRECATION")
+            val tile = intent.getParcelableExtra<ComponentName>(Intent.EXTRA_COMPONENT_NAME)?.className
+            Wish(Quick.entries.firstOrNull { it.service.name == tile })
+        }
+        if (asked != null) {
+            wish.value = asked
+            window.decorView.post { askPhoneCode(8) }
+        }
+        return asked != null
+    }
+
+    fun phoneLocked(): Boolean = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    /** The page waits behind the lock screen, where nothing is shown nor turned on. Android refuses until it is in place. */
+    private fun askPhoneCode(tries: Int) {
+        if (!phoneLocked() || wish.value == null) return
+        getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissError() {
+                if (tries > 0) window.decorView.postDelayed({ askPhoneCode(tries - 1) }, 400)
+            }
+
+            override fun onDismissCancelled() {
+                wish.value = null
+            }
+        })
+    }
+
+    override fun onStop() {
+        away = true
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        away = false
         val now = app.storage.allowed()
         if (now && !allowed.value) {
             app.storage.refresh()
@@ -97,7 +154,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private companion object {
-        const val MAX_BLUR_DP = 26
+    companion object {
+        const val TICKET = "ticket"
+        private const val MAX_BLUR_DP = 26
     }
 }

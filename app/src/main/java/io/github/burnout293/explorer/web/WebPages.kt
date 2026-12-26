@@ -111,10 +111,7 @@ fun AccessPage() {
     SimplePage("Accès PC") {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Power(state.full, if (state.full) "Éteindre" else "Allumer") {
-                if (state.full) web.closePc() else {
-                    actions.activity.askNotifications()
-                    actions.quietly({ web.openPc() }) {}
-                }
+                if (state.full) web.closePc() else actions.openPc()
             }
             if (!state.full) Soft(state.note ?: "Allume, puis retrouve tes fichiers dans le navigateur du PC. Rien à installer sur l’ordinateur.")
             else if (all?.isEmpty() == true) Soft(NO_WIFI)

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Sindry Explorer</string>
+    <string name="tile_pc">Accès PC</string>
+    <string name="tile_send">Envoyer par QR</string>
+    <string name="tile_find">Chercher fichier</string>
+    <string name="tile_downloads">Téléchargements</string>
+    <string name="tile_clean">Nettoyage</string>
 </resources>

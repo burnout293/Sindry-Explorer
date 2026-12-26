@@ -30,4 +30,6 @@ data class Config(
     val clouds: List<io.github.burnout293.explorer.cloud.Cloud> = emptyList(),
     val keys: Map<io.github.burnout293.explorer.cloud.Service, io.github.burnout293.explorer.cloud.Key> = emptyMap(),
     val favourites: List<Place> = emptyList(),
+    /** The quick settings tiles that are in the panel of Android, by name. */
+    val tiles: Set<String> = emptySet(),
 )

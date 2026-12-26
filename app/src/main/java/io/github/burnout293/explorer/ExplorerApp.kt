@@ -7,6 +7,8 @@ import io.github.burnout293.explorer.jobs.Jobs
 import io.github.burnout293.explorer.system.Drives
 import io.github.burnout293.explorer.system.Storage
 import io.github.burnout293.explorer.system.Wallpaper
+import io.github.burnout293.explorer.tiles.Quick
+import io.github.burnout293.explorer.tiles.Tickets
 import io.github.burnout293.explorer.usb.Usb
 import io.github.burnout293.explorer.web.WebAccess
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class ExplorerApp : Application() {
+    val tickets = Tickets()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val store by lazy { ConfigStore(this, scope) }
     val storage by lazy { Storage(this) }
@@ -23,6 +26,11 @@ class ExplorerApp : Application() {
     val usb by lazy { Usb(this, drives) }
     val web by lazy { WebAccess(this) }
     val wallpaper by lazy { Wallpaper(this, scope) }
+
+    /** Android tells which tiles are in its panel. */
+    fun addedTile(quick: Quick, there: Boolean) {
+        if (quick.name in store.config.value.tiles != there) store.edit { it.copy(tiles = if (there) it.tiles + quick.name else it.tiles - quick.name) }
+    }
 
     /** Erases what has waited long enough in the bins. */
     fun expireBins() {

@@ -28,6 +28,7 @@ import io.github.burnout293.explorer.files.walk
 import io.github.burnout293.explorer.files.zip
 import io.github.burnout293.explorer.jobs.Outcome
 import io.github.burnout293.explorer.system.Storage
+import io.github.burnout293.explorer.tiles.Quick
 import io.github.burnout293.explorer.ui.ClashSheet
 import io.github.burnout293.explorer.ui.Clip
 import io.github.burnout293.explorer.ui.ConfirmSheet
@@ -59,6 +60,27 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
     }
 
     fun selected(): List<String> = shell.pane.run { selection.map { Paths.join(place.path, it) } }
+
+    /* Tiles of the quick settings */
+
+    fun openPc() {
+        activity.askNotifications()
+        quietly({ app.web.openPc() }) {}
+    }
+
+    fun grant(wish: io.github.burnout293.explorer.tiles.Wish) {
+        when (wish.quick) {
+            Quick.PC -> {
+                shell.turnTo(Page.Access)
+                if (wish.turnOn && !app.web.state.value.full) openPc()
+            }
+            Quick.SEND -> shell.turnTo(Page.Give)
+            Quick.FIND -> shell.findAnew()
+            Quick.DOWNLOADS -> shell.openFresh(Place(Storage.PHONE, android.os.Environment.DIRECTORY_DOWNLOADS))
+            Quick.CLEAN -> shell.turnTo(Page.Clean)
+            null -> shell.turnTo(Page.Tiles)
+        }
+    }
 
     /* Copy and move */
 
