@@ -44,7 +44,11 @@ class Usb(private val context: Context, private val drives: Drives) {
         _state.value = UsbState(disks, _state.value.open - gone.keys)
     }
 
-    fun name(disk: UsbDevice): String = listOfNotNull(disk.manufacturerName?.trim(), disk.productName?.trim()).filter { it.isNotEmpty() }.distinct().joinToString(" ").ifEmpty { "Disque USB" }
+    fun name(disk: UsbDevice): String {
+        val maker = disk.manufacturerName?.trim().orEmpty()
+        val model = disk.productName?.trim().orEmpty()
+        return (if (model.startsWith(maker, true)) model else "$maker $model").trim().ifEmpty { "Disque USB" }
+    }
 
     /** Android asks the user, then [then] is told. */
     fun ask(disk: UsbDevice, then: (Boolean) -> Unit) {

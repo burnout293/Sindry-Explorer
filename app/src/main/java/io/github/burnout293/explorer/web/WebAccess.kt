@@ -149,6 +149,7 @@ class WebAccess(private val app: ExplorerApp) : Host {
     }
 
     override fun asset(path: String): InputStream? = try {
+        @Suppress("ResourceType") // A font is read as well as any raw file.
         if (path == "web/archivo.ttf") app.resources.openRawResource(R.font.archivo) else app.assets.open(path)
     } catch (_: IOException) {
         null
