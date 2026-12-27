@@ -74,6 +74,7 @@ fun SettingsPage() {
         Choices(LookStyle.entries.map { it to it.label }, config.style) { v -> store.edit { it.copy(style = v) } }
         Heading("Accueil")
         Choices(HomeStyle.entries.map { it to it.label }, config.home) { v -> store.edit { it.copy(home = v) } }
+        Line(R.drawable.g_pencil, "Personnaliser l’accueil", "Ordre, outils visibles, icônes, raccourcis") { actions.shell.go(Page.HomeEdit) }
         Heading("Affichage des dossiers")
         Choices(ViewAs.entries.map { it to it.label }, config.view) { v -> store.edit { it.copy(view = v) } }
         SwitchLine("Fichiers cachés", config.hidden) { v -> store.edit { it.copy(hidden = v) } }
@@ -100,6 +101,9 @@ fun SettingsPage() {
                 ConfirmSheet("Autoriser l’écriture en root ?", "Une erreur dans le système peut empêcher le téléphone de démarrer, et il n’y a pas de corbeille.", "Autoriser") { actions.shell.closeSheet(); set() }
             }
         }
+        Heading("Mises à jour")
+        val updates by actions.app.updates.state.collectAsState()
+        Line(R.drawable.g_download, updates.mode.label, updates.found?.let { "La version ${it.version} est disponible" } ?: "Version ${BuildConfig.VERSION_NAME}") { actions.shell.go(Page.Updates) }
         Heading("À propos")
         Line(R.drawable.g_info, "Sindry Explorer ${BuildConfig.VERSION_NAME}", "Composants et licences") { actions.shell.go(Page.Licences) }
     }

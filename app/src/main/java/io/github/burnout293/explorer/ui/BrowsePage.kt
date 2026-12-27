@@ -72,36 +72,35 @@ class Listing(val place: Place, val entries: List<Entry>, val trouble: Trouble? 
 fun BrowsePage() {
     val actions = LocalActions.current
     val shell = actions.shell
-    val pane = shell.pane
+    val pane = shell.tab
     val picked = pane.selection.size
+    val split = LocalSpot.current?.split == true
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        if (picked > 0) TopBar(Texts.items(picked), pane.selection::clear, back = R.drawable.g_x) {
+        if (picked > 0) TopBar(Texts.items(picked), pane.selection::clear, back = R.drawable.g_x, tabs = split) {
             GlyphButton(R.drawable.g_square_check, "Tout sélectionner") { pane.listing?.let { l -> pane.selection.clear(); pane.selection += l.entries.map { it.name } } }
-        } else TopBar(actions.title(pane.place), { shell.back() }) {
+        } else TopBar(actions.title(pane.place), { shell.back() }, split = false) {
             GlyphButton(R.drawable.g_search, "Rechercher ici") { shell.go(Page.Find(pane.place)) }
             GlyphButton(R.drawable.g_ellipsis_vertical, "Plus") { shell.sheet { FolderSheet(pane) } }
         }
         BoxWithConstraints(Modifier.weight(1f)) {
-            val wide = maxWidth >= 640.dp
+            val wide = !split && maxWidth >= 640.dp
             Row(Modifier.fillMaxSize()) {
                 if (wide) Column(Modifier.width(208.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 6.dp)) { Tree() }
-                if (shell.double && !wide) Column(Modifier.weight(1f)) { shell.panes.forEachIndexed { i, p -> PaneView(p, i, Modifier.weight(1f)) } }
-                else if (shell.double) shell.panes.forEachIndexed { i, p -> PaneView(p, i, Modifier.weight(1f)) }
-                else PaneView(shell.panes[0], 0, Modifier.weight(1f))
+                FolderView(pane, Modifier.weight(1f))
             }
         }
-        ActionBar()
+        // In the split view, one bar serves the half in use.
+        if (!split) ActionBar()
     }
 }
 
 fun io.github.burnout293.explorer.Actions.title(place: Place): String = Paths.name(place.path).ifEmpty { app.drives[place.drive]?.name ?: "Injoignable" }
 
 @Composable
-private fun PaneView(pane: Pane, index: Int, modifier: Modifier) {
+private fun FolderView(pane: Tab, modifier: Modifier) {
     val actions = LocalActions.current
     val shell = actions.shell
     val config = LocalConfig.current
-    val look = LocalLook.current
     val place = pane.place
     val version by actions.app.jobs.version.collectAsState()
     val raw by produceState<Listing?>(pane.listing?.takeIf { it.place == place }, place, version) {
@@ -120,18 +119,10 @@ private fun PaneView(pane: Pane, index: Int, modifier: Modifier) {
         // What was selected may have gone since.
         if (listing != null) pane.selection.retainAll(listing.entries.mapTo(HashSet()) { it.name })
     }
-    val active = !shell.double || shell.active == index
-    fun wake() {
-        if (!active) {
-            shell.pane.selection.clear()
-            shell.active = index
-        }
-    }
-    Column(modifier.fillMaxSize().then(if (shell.double && active) Modifier.border(1.dp, look.accent.copy(alpha = .55f), RoundedCornerShape(4.dp)) else Modifier)) {
-        Tabs(pane, ::wake)
-        Crumbs(place) { wake(); pane.place = it }
-        val open = { entry: Entry -> wake(); if (pane.selection.isNotEmpty()) pane.toggle(entry.name) else actions.open(Place(place.drive, Paths.join(place.path, entry.name)), entry) }
-        val pick = { entry: Entry -> wake(); pane.toggle(entry.name) }
+    Column(modifier.fillMaxSize()) {
+        Crumbs(place) { pane.place = it }
+        val open = { entry: Entry -> if (pane.selection.isNotEmpty()) pane.toggle(entry.name) else actions.open(Place(place.drive, Paths.join(place.path, entry.name)), entry) }
+        val pick = { entry: Entry -> pane.toggle(entry.name) }
         when {
             listing == null -> Unit
             listing.trouble != null -> Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -142,18 +133,18 @@ private fun PaneView(pane: Pane, index: Int, modifier: Modifier) {
                 Box(Modifier.fillMaxWidth(), Alignment.Center) { PillButton("Réessayer", glyph = R.drawable.g_refresh_cw) { actions.app.storage.refresh(); actions.app.jobs.changed() } }
             }
             listing.entries.isEmpty() -> Empty(R.drawable.g_folder_open, "Ce dossier est vide.")
-            else -> Entries(listing, pane, active, open, pick)
+            else -> Entries(listing, pane, open, pick)
         }
     }
 }
 
 @Composable
-private fun Entries(listing: Listing, pane: Pane, active: Boolean, open: (Entry) -> Unit, pick: (Entry) -> Unit) {
+private fun Entries(listing: Listing, pane: Tab, open: (Entry) -> Unit, pick: (Entry) -> Unit) {
     val config = LocalConfig.current
     val look = LocalLook.current
     val place = listing.place
     @Composable fun mark(entry: Entry): Modifier {
-        val on = active && entry.name in pane.selection
+        val on = entry.name in pane.selection
         return Modifier.background(if (on) look.accent.copy(alpha = .2f) else androidx.compose.ui.graphics.Color.Transparent).semantics { selected = on }.pressable("Ouvrir", { open(entry) }, { pick(entry) })
     }
     fun full(entry: Entry) = Place(place.drive, Paths.join(place.path, entry.name))
@@ -216,27 +207,6 @@ private fun ColumnTitle(by: SortBy, modifier: Modifier, end: Boolean = false) {
     }
 }
 
-@Composable
-private fun Tabs(pane: Pane, wake: () -> Unit) {
-    val actions = LocalActions.current
-    val look = LocalLook.current
-    if (pane.tabs.size == 1) return
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-        pane.tabs.forEachIndexed { i, place ->
-            val on = i == pane.tab
-            Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(9.dp)).background(if (on) look.card else androidx.compose.ui.graphics.Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    actions.title(place),
-                    Modifier.clickable(role = Role.Tab) { wake(); pane.show(i) }.semantics { selected = on }.padding(start = 13.dp, top = 12.dp, bottom = 12.dp, end = 2.dp).widthIn(max = 150.dp),
-                    style = Type.small, color = if (on) Type.small.color else look.dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Box(Modifier.size(36.dp, 44.dp).clickable(role = Role.Button) { wake(); pane.close(i) }, Alignment.Center) { Glyph(R.drawable.g_x, "Fermer l’onglet", size = 16.dp) }
-            }
-        }
-        GlyphButton(R.drawable.g_plus, "Nouvel onglet") { wake(); pane.open(pane.place) }
-    }
-}
-
 /** The way from the drive to this folder; each step leads back to it. */
 @Composable
 private fun Crumbs(place: Place, go: (Place) -> Unit) {
@@ -262,7 +232,7 @@ fun Tree() {
     val shell = actions.shell
     val config = LocalConfig.current
     val look = LocalLook.current
-    val here = shell.pane.place
+    val here = shell.tab.place
     actions.app.storage.drives.collectAsState().value
     val folders by produceState(emptyList<String>(), here.drive) {
         value = withContext(Dispatchers.IO) {
@@ -282,7 +252,7 @@ fun Tree() {
         if (drive.id == here.drive) folders.forEach { row(R.drawable.g_folder, it, Place(drive.id, it), deep = true) }
     }
     if (config.favourites.isNotEmpty()) {
-        Heading("Favoris")
+        Heading("Raccourcis")
         config.favourites.forEach { row(R.drawable.g_star, actions.title(it), it) }
     }
 }
@@ -296,10 +266,10 @@ fun io.github.burnout293.explorer.Actions.glyph(drive: io.github.burnout293.expl
 private class Act(val glyph: Int, val text: String, val run: () -> Unit)
 
 @Composable
-private fun ActionBar() {
+fun ActionBar() {
     val actions = LocalActions.current
     val shell = actions.shell
-    val pane = shell.pane
+    val pane = shell.tab
     val clip = shell.clip
     val fixed = actions.app.drives[pane.place.drive]?.readOnly != false
     val acts = when {
@@ -326,7 +296,7 @@ private fun ActionBar() {
             add(Act(R.drawable.g_panel_left, "Volet") { shell.sheet { SheetBody("Aller à") { Tree() } } })
             if (!fixed) add(Act(R.drawable.g_folder_plus, "Nouveau", actions::newFolder))
             add(Act(R.drawable.g_table_2, "Affichage") { shell.sheet { DisplaySheet() } })
-            add(Act(R.drawable.g_columns_2, "Double", shell::toggleDouble))
+            if (!shell.frame.split) add(Act(R.drawable.g_square_split_vertical, "Scinder") { shell.frame.splitWith() })
         }
     }
     Rule()
@@ -344,14 +314,14 @@ private fun ActionBar() {
 }
 
 @Composable
-private fun FolderSheet(pane: Pane) {
+private fun FolderSheet(pane: Tab) {
     val actions = LocalActions.current
     val shell = actions.shell
     val place = pane.place
     val loved = place in LocalConfig.current.favourites
     SheetBody(actions.title(place)) {
-        Line(R.drawable.g_plus, "Nouvel onglet") { shell.closeSheet(); pane.open(place) }
-        Line(R.drawable.g_star, if (loved) "Retirer des favoris" else "Ajouter aux favoris") { shell.closeSheet(); actions.favourite(place) }
+        Line(R.drawable.g_plus, "Nouvel onglet ici") { shell.closeSheet(); shell.frame.run { show(make { open(place) }) } }
+        Line(R.drawable.g_house, if (loved) "Retirer de l’accueil" else "Ajouter à l’accueil") { shell.closeSheet(); actions.favourite(place) }
         Line(R.drawable.g_refresh_cw, "Actualiser") { shell.closeSheet(); actions.app.jobs.changed() }
         Line(R.drawable.g_info, "Détails") { actions.quietly({ actions.app.drives[place.drive]?.stat(place.path) }) { it?.let { entry -> shell.sheet { DetailsSheet(place, entry.copy(name = actions.title(place))) } } } }
     }
@@ -361,17 +331,17 @@ private fun FolderSheet(pane: Pane) {
 private fun SelectionSheet() {
     val actions = LocalActions.current
     val shell = actions.shell
-    val pane = shell.pane
+    val pane = shell.tab
     val place = pane.place
     val names = pane.selection.toList()
     val paths = actions.selected()
     val one = pane.listing?.entries?.firstOrNull { it.name == names.singleOrNull() }
     val fixed = actions.app.drives[place.drive]?.readOnly != false
     SheetBody(if (names.size == 1) names[0] else Texts.items(names.size)) {
-        if (shell.double) {
-            val other = shell.panes[1 - shell.active].place
-            Line(R.drawable.g_copy, "Copier vers l’autre volet", actions.title(other)) { shell.closeSheet(); pane.selection.clear(); actions.send(Clip(place.drive, paths, false), other) }
-            if (!fixed) Line(R.drawable.g_scissors, "Déplacer vers l’autre volet", actions.title(other)) { shell.closeSheet(); pane.selection.clear(); actions.send(Clip(place.drive, paths, true), other) }
+        val other = shell.beside
+        if (other != null) {
+            Line(R.drawable.g_copy, "Copier vers l’autre partie", actions.title(other)) { shell.closeSheet(); pane.selection.clear(); actions.send(Clip(place.drive, paths, false), other) }
+            if (!fixed) Line(R.drawable.g_scissors, "Déplacer vers l’autre partie", actions.title(other)) { shell.closeSheet(); pane.selection.clear(); actions.send(Clip(place.drive, paths, true), other) }
         }
         Line(R.drawable.g_share_2, "Partager", "Avec une autre appli") { shell.closeSheet(); actions.share(place, paths) }
         Line(R.drawable.g_qr_code, "Vers un téléphone", "Par QR code") {
@@ -384,8 +354,9 @@ private fun SelectionSheet() {
         if (one != null && !one.dir) Line(R.drawable.g_external_link, "Ouvrir avec") { shell.closeSheet(); actions.openWith(Place(place.drive, paths[0]), one) }
         if (one != null && one.dir) {
             val folder = Place(place.drive, paths[0])
-            Line(R.drawable.g_plus, "Ouvrir dans un onglet") { shell.closeSheet(); pane.open(folder) }
-            Line(R.drawable.g_star, if (folder in LocalConfig.current.favourites) "Retirer des favoris" else "Ajouter aux favoris") { shell.closeSheet(); pane.selection.clear(); actions.favourite(folder) }
+            Line(R.drawable.g_plus, "Ouvrir dans un onglet") { shell.closeSheet(); pane.selection.clear(); shell.frame.run { show(make { open(folder) }) } }
+            Line(R.drawable.g_square_split_vertical, "Ouvrir en vue scindée") { shell.closeSheet(); pane.selection.clear(); shell.frame.run { splitWith(make { open(folder) }) } }
+            Line(R.drawable.g_house, if (folder in LocalConfig.current.favourites) "Retirer de l’accueil" else "Ajouter à l’accueil") { shell.closeSheet(); pane.selection.clear(); actions.favourite(folder) }
         }
         if (one != null) Line(R.drawable.g_info, "Détails") { shell.sheet { DetailsSheet(Place(place.drive, paths[0]), one) } }
     }

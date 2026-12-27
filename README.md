@@ -7,16 +7,18 @@ dans la même fenêtre. Usage personnel, sans compte ni publicité, et rien n'es
 
 | | |
 |---|---|
-| **Fichiers** | copier, déplacer, renommer, compresser, chercher, récents, favoris, corbeille (30 jours par défaut) |
-| **Vue façon Windows** | volet, colonnes triables, onglets, double panneau, paysage |
+| **Fichiers** | copier, déplacer, renommer, compresser, chercher, récents, corbeille (30 jours par défaut) |
+| **Accueil** | outils et raccourcis de dossiers dans l'ordre voulu, en liste ou en grille, avec leurs icônes ; le reste dans « Plus… » |
+| **Onglets et vue scindée** | n'importe quel écran dans un onglet, deux à la fois avec une séparation à glisser |
+| **Vue façon Windows** | volet, colonnes triables, paysage |
 | **Lecteurs** | images, vidéos, musique, PDF, texte avec éditeur, archives, SWF avec [Ruffle](https://ruffle.rs) |
 | **Accès PC** | un bureau complet dans le navigateur du PC, avec un code à 6 chiffres qui change toutes les 30 secondes, ou un lecteur réseau pour Windows |
 | **Vers un téléphone** | un QR code à scanner, sans rien installer sur l'autre appareil |
 | **Réseau** | partages Windows et NAS (SMB), SFTP, FTP et FTPS, WebDAV |
 | **USB** | clés et disques FAT32 et exFAT par Android, disques Windows en NTFS en lecture seule par Explorer |
-| **Cloud** | Google Drive, OneDrive, Dropbox, avec tes propres identifiants |
+| **Cloud** | Google Drive, OneDrive, Dropbox ; un NAS (Synology, QNAP, Asustor, TrueNAS), Nextcloud, ou tout service WebDAV |
 | **Applis** | installer un APK, un APKS ou un XAPK, voir les permissions avant, extraire l'APK d'une appli |
-| **Nettoyage** | gros fichiers, doublons au contenu identique, dossiers vides, APK déjà installés |
+| **Nettoyage** | gros fichiers, doublons au contenu identique, dossiers vides ou sans changement depuis longtemps, APK déjà installés |
 | **Tuiles rapides** | Accès PC et envoi par QR, dans le volet d'Android |
 | **Root** | système en lecture seule par défaut, écriture à activer soi-même |
 
@@ -42,6 +44,7 @@ L'appli n'a ni service d'accessibilité, ni accès aux notifications.
 |---|---|
 | Accès à tous les fichiers | lire et ranger le stockage |
 | Installer des applications | ouvrir un APK. Android redemande à chaque fois |
+| Installer ses mises à jour sans confirmation | seulement en mode *Automatique*, et pour Explorer seul |
 | Voir les applications installées | la page *Applis*, et savoir si un APK sert encore |
 | Internet et réseau | Accès PC, réseau, cloud. Aucune statistique, aucune publicité |
 | Notifications | suivre et arrêter une copie ou l'Accès PC, savoir qui se connecte |
@@ -93,6 +96,17 @@ Chaque service exige que l'application soit inscrite chez lui. L'appli guide pas
 fois par service, et l'identifiant obtenu reste sur le téléphone : ce dépôt n'en contient aucun.
 Tant qu'un projet Google reste en mode test, Google redemande la connexion chaque semaine.
 
+Pour un NAS ou un autre cloud, il suffit d'une adresse et d'un identifiant : Explorer essaie les accès
+habituels de l'appareil, uniquement chiffrés, et s'arrête au premier mot de passe refusé. Nextcloud
+s'identifie dans le navigateur et donne à Explorer un mot de passe à part, qui se retire depuis ses réglages.
+
+## Mises à jour
+
+Une fois par jour, l'appli regarde la dernière version publiée dans ce dépôt. *Prévenir* envoie une
+notification ; *Automatique* télécharge et installe quand l'appli est fermée, sans copie en cours ni PC
+connecté ; *Ne rien faire* ne contacte personne. Les données mobiles ne servent que si on le permet. Un
+fichier doit venir de ce dépôt, avoir la taille et l'empreinte annoncées, et la signature de la version en place.
+
 ## Limites connues
 
 - `Android/data` et `Android/obb` sont fermés par Android à toutes les applis, sauf en root.
@@ -121,6 +135,7 @@ s'ils sont présents, et passe son tour sinon. La clé de signature n'est jamais
 | `web/` | serveur de l'Accès PC. La page elle-même est dans `assets/web/` |
 | `jobs/` | tâches longues, qui continuent quand on quitte l'appli |
 | `view/` | lecteurs et éditeur |
+| `update/` | mises à jour depuis GitHub, partagé avec les autres applis Sindry |
 | `tiles/` | tuiles des Réglages rapides. Le nom de ces classes ne change plus |
 | `ui/` | pages, panneaux et style commun aux applis Sindry |
 | `data/`, `system/` | configuration en un seul fichier JSON, stockage, applis, secrets chiffrés |

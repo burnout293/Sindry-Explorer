@@ -348,6 +348,12 @@ class WebAccess(private val app: ExplorerApp) : Host {
         AccessService.stop(app)
     }
 
+    /**
+     * Whether closing the app would cut nobody: all is off, or the PC page turned on by itself, as it will again,
+     * and has not been used for a while.
+     */
+    fun quiet(): Boolean = _state.value.run { !on || home && gifts == null && System.currentTimeMillis() - (site?.used ?: 0) > QUIET }
+
     /** Called now and then: nobody must leave the door open for the night. */
     fun checkIdle() {
         val site = site ?: return
@@ -416,5 +422,6 @@ class WebAccess(private val app: ExplorerApp) : Host {
     private companion object {
         const val PORT = 8080
         const val SAFE_PORT = 8443
+        const val QUIET = 15 * 60_000L
     }
 }

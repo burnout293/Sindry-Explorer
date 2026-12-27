@@ -52,7 +52,7 @@ class TilesTest {
     @Test fun pages_do_not_pile_up() {
         val shell = Shell()
         repeat(3) { shell.turnTo(Page.Access); shell.turnTo(Page.Give) }
-        assertEquals(3, shell.pages.size)
+        assertEquals(3, shell.tab.steps.size)
         assertEquals(Page.Give, shell.page)
     }
 }

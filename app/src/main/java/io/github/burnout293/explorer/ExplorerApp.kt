@@ -1,6 +1,8 @@
 package io.github.burnout293.explorer
 
 import android.app.Application
+import android.app.PendingIntent
+import android.content.Intent
 import io.github.burnout293.explorer.data.ConfigStore
 import io.github.burnout293.explorer.files.Bin
 import io.github.burnout293.explorer.jobs.Jobs
@@ -9,6 +11,9 @@ import io.github.burnout293.explorer.system.Storage
 import io.github.burnout293.explorer.system.Wallpaper
 import io.github.burnout293.explorer.tiles.Quick
 import io.github.burnout293.explorer.tiles.Tickets
+import io.github.burnout293.explorer.update.UpdateHost
+import io.github.burnout293.explorer.update.UpdateSetup
+import io.github.burnout293.explorer.update.Updates
 import io.github.burnout293.explorer.usb.Usb
 import io.github.burnout293.explorer.web.Arrival
 import io.github.burnout293.explorer.web.WebAccess
@@ -17,7 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class ExplorerApp : Application() {
+class ExplorerApp : Application(), UpdateHost {
     val tickets = Tickets()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val store by lazy { ConfigStore(this, scope) }
@@ -29,8 +34,23 @@ class ExplorerApp : Application() {
     val arrival by lazy { Arrival(this) }
     val wallpaper by lazy { Wallpaper(this, scope) }
 
+    /** Whether a page is in front of the user. */
+    @Volatile var shown = false
+
+    override val updates by lazy {
+        Updates(
+            this, scope,
+            UpdateSetup(
+                "Sindry Explorer", BuildConfig.VERSION_NAME, "burnout293/Sindry-Explorer", { "sindry-explorer-$it.apk" }, R.drawable.g_folder, { shown },
+                { jobs.running.value.isNotEmpty() || !web.quiet() },
+                { PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).setAction(MainActivity.UPDATES), PendingIntent.FLAG_IMMUTABLE) },
+            ),
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
+        updates.start()
         // Android starts the app without any page when a Wi-Fi comes.
         if (store.config.value.pc.auto) arrival.follow()
     }

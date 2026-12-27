@@ -50,7 +50,7 @@ class Storage(private val context: Context) {
         _drives.value = manager.storageVolumes.filter { it.state == Environment.MEDIA_MOUNTED || it.state == Environment.MEDIA_MOUNTED_READ_ONLY }.mapNotNull { volume ->
             val root = volume.root() ?: return@mapNotNull null
             val id = if (volume.isPrimary) PHONE else "usb-${volume.uuid ?: root.name}"
-            val name = if (volume.isPrimary) "Stockage interne" else volume.getDescription(context)
+            val name = if (volume.isPrimary) "Stockage principal" else volume.getDescription(context)
             val readOnly = volume.state == Environment.MEDIA_MOUNTED_READ_ONLY
             // The same drive must stay the same object: a transfer compares them.
             old[id]?.takeIf { it.root == root && it.readOnly == readOnly && it.name == name } ?: LocalDrive(id, name, root, readOnly, hasBin = !readOnly)

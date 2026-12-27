@@ -3,19 +3,20 @@ package io.github.burnout293.explorer.ui
 import android.content.ContentResolver
 import android.content.Context
 import android.os.Bundle
-import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,12 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.burnout293.explorer.Actions
 import io.github.burnout293.explorer.R
 import io.github.burnout293.explorer.data.HomeStyle
 import io.github.burnout293.explorer.data.Place
+import io.github.burnout293.explorer.data.Slot
+import io.github.burnout293.explorer.data.Tool
+import io.github.burnout293.explorer.data.slots
 import io.github.burnout293.explorer.files.Bin
 import io.github.burnout293.explorer.files.Drive
 import io.github.burnout293.explorer.files.Entry
@@ -53,9 +58,6 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** A line or a tile of the first page. */
-class Door(val glyph: Int, val title: String, val note: String?, val open: () -> Unit)
-
 private class Facts(val space: Space? = null, val pictures: Long = 0, val sounds: Long = 0, val binned: Int = 0, val recent: List<Pair<Place, Entry>> = emptyList(), val counts: Map<Place, Int?> = emptyMap(), val spaces: Map<String, Space?> = emptyMap())
 
 @Composable
@@ -68,63 +70,80 @@ fun HomePage() {
     val disks = actions.app.usb.state.collectAsState().value.disks
     val drives by actions.app.storage.drives.collectAsState()
     val phone = drives.firstOrNull { it.id == Storage.PHONE }
-    val known = buildList {
-        add(Place(Storage.PHONE, Environment.DIRECTORY_DOWNLOADS) to (R.drawable.g_download to "Téléchargements"))
-        add(Place(Storage.PHONE, Environment.DIRECTORY_DOCUMENTS) to (R.drawable.g_file_text to "Documents"))
-        add(Place(Storage.PHONE, Environment.DIRECTORY_DCIM) to (R.drawable.g_image to "Photos"))
-        config.favourites.forEach { add(it to (R.drawable.g_star to Paths.name(it.path).ifEmpty { actions.app.drives[it.drive]?.name ?: "Favori" })) }
-    }
-    val facts by produceState(Facts(), version, drives, config.favourites) {
+    val slots = config.slots()
+    // The folders whose content is counted.
+    val places = slots.mapNotNull { slot -> when (slot) { is Slot.Folder -> slot.place; is Slot.Of -> slot.tool.place.takeIf { slot.tool != Tool.ROOT } } }
+    val facts by produceState(Facts(), version, drives, places) {
         withContext(Dispatchers.IO) {
             val resolver = actions.app.contentResolver
             value = Facts(
                 phone?.space(), sum(resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI) + sum(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI),
                 sum(resolver, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI), drives.filter { it.hasBin }.sumOf { runCatching { Bin(it).list().size }.getOrDefault(0) },
                 phone?.let { recent(actions.app, it) }.orEmpty(),
-                known.associate { (place, _) -> place to (actions.app.drives[place.drive] as? LocalDrive)?.let { runCatching { it.list(place.path).count { e -> !e.hidden } }.getOrNull() } },
+                places.associateWith { place -> (actions.app.drives[place.drive] as? LocalDrive)?.let { runCatching { it.list(place.path).count { e -> !e.hidden } }.getOrNull() } },
                 drives.associate { it.id to it.space() },
             )
         }
     }
-    val doors = buildList {
-        known.forEach { (place, look) ->
-            val there = facts.counts[place]
-            // A usual folder that this phone does not have is not worth a line.
-            if (there != null || place in config.favourites) add(Door(look.first, look.second, there?.let(Texts::items)) { shell.open(place) })
+    fun note(slot: Slot): String? = when (slot) {
+        is Slot.Folder -> facts.counts[slot.place]?.let(Texts::items) ?: if (slot.place.drive == Storage.PHONE) null else actions.app.drives[slot.place.drive]?.name
+        is Slot.Of -> when (slot.tool) {
+            Tool.STORAGE -> facts.space?.let { "${Texts.size(it.free)} libres" }
+            Tool.DOWNLOADS, Tool.DOCUMENTS, Tool.PHOTOS -> facts.counts[slot.tool.place]?.let(Texts::items)
+            Tool.PC -> if (web.full) "Allumé" else "Éteint"
+            Tool.SEND -> if (web.gifts != null) "Allumé" else "Par QR code, sans rien installer"
+            Tool.NET -> if (config.servers.isEmpty()) "PC, NAS, box, serveurs" else config.servers.joinToString(", ") { it.name }
+            Tool.CLOUD -> if (config.clouds.isEmpty()) "Google Drive, OneDrive, Dropbox, NAS" else config.clouds.joinToString(", ") { it.name }
+            Tool.APPS -> "Ouvrir, extraire l’APK, désinstaller"
+            Tool.CLEAN -> "Doublons, gros fichiers, dossiers anciens"
+            Tool.TRASH -> if (facts.binned == 0) "Vide" else Texts.items(facts.binned)
+            Tool.ROOT -> if (config.rootWrite) "Root, lecture et écriture" else "Root, lecture seule"
         }
-        drives.filter { it.id != Storage.PHONE }.forEach { d ->
-            add(Door(R.drawable.g_usb, d.name, facts.spaces[d.id]?.let { "${Texts.size(it.free)} libres sur ${Texts.size(it.total)}" }) { shell.open(Place(d.id)) })
-        }
-        if (disks.isNotEmpty()) add(Door(R.drawable.g_hard_drive, "Disques USB", "Lire un disque de Windows, retirer une clé") { shell.go(Page.Usb) })
-        addAll(moreDoors(actions, web))
-        add(Door(R.drawable.g_trash_2, "Corbeille", if (facts.binned == 0) "Vide" else Texts.items(facts.binned)) { shell.go(Page.Trash) })
     }
+    // A usual folder that this phone does not have is not worth a place.
+    val here = slots.filterNot { it is Slot.Of && (it.tool == Tool.DOCUMENTS || it.tool == Tool.PHOTOS || it.tool == Tool.DOWNLOADS) && it.tool.place in facts.counts && facts.counts[it.tool.place] == null }
+    val (away, front) = here.partition { it.key in config.away }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar("Explorer", null) {
             GlyphButton(R.drawable.g_search, "Rechercher") { shell.go(Page.Find()) }
             GlyphButton(R.drawable.g_settings, "Réglages") { shell.go(Page.Settings) }
         }
-        val tiles = config.home == HomeStyle.TILES
-        LazyVerticalGrid(
-            GridCells.Adaptive(if (tiles) 158.dp else 320.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(if (tiles) 10.dp else 0.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) { PhoneCard(facts) { shell.open(Place(Storage.PHONE)) } }
-            items(doors) { door -> if (tiles) DoorTile(door) else Line(door.glyph, door.title, door.note, onClick = door.open) }
-            if (facts.recent.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) { Heading("Récents") }
-                items(facts.recent, span = { if (tiles) GridItemSpan(maxLineSpan) else GridItemSpan(1) }) { (place, entry) ->
-                    ListLine(
-                        entry.name, "${date(entry.time)}, ${Texts.size(entry.size)}, ${Paths.name(Paths.parent(place.path)).ifEmpty { "Stockage interne" }}", { actions.open(place, entry) },
-                        leading = { Face(place, entry, Modifier.size(42.dp)) },
-                    )
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val grid = config.home == HomeStyle.GRID
+            LazyVerticalGrid(
+                if (!grid) GridCells.Adaptive(320.dp) else if (maxWidth < 560.dp) GridCells.Fixed(3) else GridCells.Adaptive(118.dp),
+                Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(if (grid) 6.dp else 0.dp),
+            ) {
+                @Composable fun door(title: String, note: String?, onLong: (() -> Unit)?, open: () -> Unit, face: @Composable () -> Unit) =
+                    if (grid) Cell(title, open, onLong, face) else ListLine(title, note, open, onLong = onLong, leading = face)
+                if (config.gauge) item(key = "gauge", span = { GridItemSpan(maxLineSpan) }) { PhoneCard(facts) { shell.open(Place(Storage.PHONE)) } }
+                items(drives.filter { it.id != Storage.PHONE }, key = { "drive " + it.id }) { d ->
+                    door(d.name, facts.spaces[d.id]?.let { "${Texts.size(it.free)} libres sur ${Texts.size(it.total)}" }, null, { shell.open(Place(d.id)) }) { Big(R.drawable.g_usb, grid) }
                 }
+                if (disks.isNotEmpty()) item(key = "usb") { door("Disques USB", "Lire un disque de Windows, retirer une clé", null, { shell.go(Page.Usb) }) { Big(R.drawable.g_hard_drive, grid) } }
+                items(front, key = { it.key }) { slot ->
+                    door(actions.name(slot), note(slot), { shell.sheet { SlotSheet(slot) } }, { shell.enter(slot) }) { SlotFace(slot, if (grid) 56.dp else 42.dp) }
+                }
+                if (away.isNotEmpty()) item(key = "more") { door("Plus…", away.joinToString(", ") { actions.name(it) }, null, { shell.sheet { MoreSheet(away) } }) { Big(R.drawable.g_ellipsis, grid) } }
+                if (facts.recent.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { Heading("Récents") }
+                    items(facts.recent, span = { if (grid) GridItemSpan(maxLineSpan) else GridItemSpan(1) }) { (place, entry) ->
+                        ListLine(
+                            entry.name, "${date(entry.time)}, ${Texts.size(entry.size)}, ${Paths.name(Paths.parent(place.path)).ifEmpty { "Stockage principal" }}", { actions.open(place, entry) },
+                            leading = { Face(place, entry, Modifier.size(42.dp)) },
+                        )
+                    }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.navigationBarsPadding()) }
             }
-            item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.navigationBarsPadding()) }
         }
     }
 }
+
+@Composable
+private fun Big(glyph: Int, grid: Boolean) = Tile(if (grid) 56.dp else 42.dp) { Glyph(glyph, null, size = if (grid) 29.dp else 22.dp) }
 
 @Composable
 private fun PhoneCard(facts: Facts, onClick: () -> Unit) {
@@ -133,9 +152,12 @@ private fun PhoneCard(facts: Facts, onClick: () -> Unit) {
         Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(look.card).clickable(role = Role.Button, onClick = onClick).padding(15.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Glyph(R.drawable.g_smartphone, null)
-            Text("Stockage interne", Modifier.weight(1f), style = Type.strong)
+        // Half a screen may be too narrow for both on one line.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Glyph(R.drawable.g_smartphone, null)
+                Text("Stockage principal", style = Type.strong)
+            }
             facts.space?.let { Text("${Texts.size(it.total - it.free)} sur ${Texts.size(it.total)}", style = Type.small, color = look.dim) }
         }
         val space = facts.space
@@ -151,16 +173,14 @@ private fun PhoneCard(facts: Facts, onClick: () -> Unit) {
     }
 }
 
+/** A big icon over its name. */
 @Composable
-private fun DoorTile(door: Door) = Column(
-    Modifier.heightIn(min = 104.dp).clip(RoundedCornerShape(12.dp)).background(LocalLook.current.card).clickable(role = Role.Button, onClick = door.open).padding(14.dp),
-    verticalArrangement = Arrangement.SpaceBetween,
+private fun Cell(title: String, open: () -> Unit, onLong: (() -> Unit)?, face: @Composable () -> Unit) = Column(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(role = Role.Button, onLongClick = onLong, onClick = open).padding(horizontal = 4.dp, vertical = 10.dp),
+    Arrangement.spacedBy(7.dp), Alignment.CenterHorizontally,
 ) {
-    Glyph(door.glyph, null)
-    Column(Modifier.padding(top = 14.dp)) {
-        Text(door.title, style = Type.strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(door.note.orEmpty(), style = Type.small, color = LocalLook.current.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+    face()
+    Text(title, style = Type.small, textAlign = TextAlign.Center, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 private fun sum(resolver: ContentResolver, table: android.net.Uri): Long = try {
@@ -193,19 +213,6 @@ private fun recent(context: Context, phone: LocalDrive): List<Pair<Place, Entry>
     }.orEmpty()
 } catch (_: RuntimeException) {
     emptyList()
-}
-
-/** The doors to the other pages of the app. */
-private fun moreDoors(actions: Actions, web: io.github.burnout293.explorer.web.WebState): List<Door> = actions.app.store.config.value.let { config ->
-    listOfNotNull(
-        Door(R.drawable.g_monitor_smartphone, "Accès PC", if (web.full) "Allumé" else "Éteint") { actions.shell.go(Page.Access) },
-        Door(R.drawable.g_qr_code, "Vers un téléphone", if (web.gifts != null) "Allumé" else "Par QR code, sans rien installer") { actions.shell.go(Page.Give) },
-        Door(R.drawable.g_network, "Réseau", if (config.servers.isEmpty()) "PC, NAS, box, serveurs" else config.servers.joinToString(", ") { it.name }) { actions.shell.go(Page.Net) },
-        Door(R.drawable.g_cloud, "Cloud", if (config.clouds.isEmpty()) "Google Drive, OneDrive, Dropbox" else config.clouds.joinToString(", ") { it.name }) { actions.shell.go(Page.Cloud) },
-        Door(R.drawable.g_layout_grid, "Applis", "Ouvrir, extraire l’APK, désinstaller") { actions.shell.go(Page.Apps) },
-        Door(R.drawable.g_sparkles, "Nettoyage", "Doublons, gros fichiers, APK inutiles") { actions.shell.go(Page.Clean) },
-        if (config.root) Door(R.drawable.g_terminal, "Système", if (config.rootWrite) "Root, lecture et écriture" else "Root, lecture seule") { actions.shell.open(Place(Drives.ROOT)) } else null,
-    )
 }
 
 /** Every drive the side panel can lead to. */

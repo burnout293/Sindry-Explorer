@@ -8,6 +8,8 @@ import android.os.Environment
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.github.burnout293.explorer.data.Place
+import io.github.burnout293.explorer.data.withFolder
+import io.github.burnout293.explorer.data.withoutFolder
 import io.github.burnout293.explorer.files.ArchiveDrive
 import io.github.burnout293.explorer.files.Bin
 import io.github.burnout293.explorer.files.Clash
@@ -59,7 +61,7 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
         }
     }
 
-    fun selected(): List<String> = shell.pane.run { selection.map { Paths.join(place.path, it) } }
+    fun selected(): List<String> = shell.tab.run { selection.map { Paths.join(place.path, it) } }
 
     /* Tiles of the quick settings */
 
@@ -82,14 +84,14 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
     /* Copy and move */
 
     fun take(move: Boolean) {
-        shell.clip = Clip(shell.pane.place.drive, selected(), move)
-        shell.pane.selection.clear()
+        shell.clip = Clip(shell.tab.place.drive, selected(), move)
+        shell.tab.selection.clear()
         shell.say("Va dans le dossier d’arrivée, puis Coller")
     }
 
     fun paste() {
         val clip = shell.clip ?: return
-        val to = shell.pane.place
+        val to = shell.tab.place
         send(clip, to) { shell.clip = null }
     }
 
@@ -152,7 +154,7 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
 
     private fun throwAway(drive: Drive, paths: List<String>) {
         val kept = mutableListOf<String>()
-        shell.pane.selection.clear()
+        shell.tab.selection.clear()
         app.jobs.start("Suppression", { outcome ->
             (drive as? LocalDrive)?.let { d -> app.scope.launch(Dispatchers.IO) { app.storage.announce(paths.map(d::file)) } }
             if (outcome is Outcome.Done && outcome.report.failed.isEmpty() && kept.isNotEmpty()) shell.say("Mis à la corbeille", "Annuler") { restore(drive, kept) }
@@ -191,7 +193,7 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
     /* Names */
 
     fun rename() {
-        val pane = shell.pane
+        val pane = shell.tab
         val name = pane.selection.singleOrNull() ?: return shell.say("Choisis un seul élément à renommer")
         val place = pane.place
         shell.sheet {
@@ -206,7 +208,7 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
     }
 
     fun newFolder() {
-        val place = shell.pane.place
+        val place = shell.tab.place
         shell.sheet { NameSheet("Nouveau dossier", "") { name, wrong -> attempt(wrong, { drive(place.drive).run { val p = Paths.join(place.path, name); if (stat(p) != null) throw FilesException(Trouble.EXISTS); makeDir(p) } }) } }
     }
 
@@ -269,8 +271,8 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
 
     /** Extracts a whole archive into a new folder, beside it when it can be. */
     fun extractHere() {
-        val archive = app.drives[shell.pane.place.drive] as? ArchiveDrive ?: return
-        val to = shell.pane.ways[archive.id]?.takeIf { app.drives[it.drive]?.readOnly == false } ?: Place(Storage.PHONE, Environment.DIRECTORY_DOWNLOADS)
+        val archive = app.drives[shell.tab.place.drive] as? ArchiveDrive ?: return
+        val to = shell.tab.ways[archive.id]?.takeIf { app.drives[it.drive]?.readOnly == false } ?: Place(Storage.PHONE, Environment.DIRECTORY_DOWNLOADS)
         val target = app.drives[to.drive] ?: return
         var made = ""
         app.jobs.start("Extraction de ${archive.name}", { outcome ->
@@ -289,8 +291,8 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
     }
 
     /** The user goes and chooses where, then pastes. */
-    fun extractElsewhere() = quietly({ (app.drives[shell.pane.place.drive] ?: throw FilesException(Trouble.OFFLINE)).list("").map { it.name } }) { names ->
-        shell.clip = Clip(shell.pane.place.drive, names, false)
+    fun extractElsewhere() = quietly({ (app.drives[shell.tab.place.drive] ?: throw FilesException(Trouble.OFFLINE)).list("").map { it.name } }) { names ->
+        shell.clip = Clip(shell.tab.place.drive, names, false)
         shell.home()
         shell.say("Va dans le dossier d’arrivée, puis Coller")
     }
@@ -303,7 +305,7 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
                 quietly({ drive(place.drive).stat(Paths.join(place.path, name)) != null }) { taken ->
                     if (taken) return@quietly wrong(Trouble.EXISTS.text)
                     shell.closeSheet()
-                    shell.pane.selection.clear()
+                    shell.tab.selection.clear()
                     app.jobs.start("Compression", { outcome -> if (outcome is Outcome.Done) shell.say("Archive créée") else tell(outcome, "compressé") }) { job ->
                         zip(drive(place.drive), paths, drive(place.drive), Paths.join(place.path, name), job::cancelled, job::show)
                     }
@@ -359,5 +361,7 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
         false
     }
 
-    fun favourite(place: Place) = app.store.edit { it.copy(favourites = if (place in it.favourites) it.favourites - place else it.favourites + place) }
+    fun favourite(place: Place) = app.store.edit { if (place in it.favourites) it.withoutFolder(place) else it.withFolder(place) }.also {
+        if (place in app.store.config.value.favourites) shell.say("Ajouté à l’accueil") else shell.say("Raccourci retiré, dossier intact")
+    }
 }

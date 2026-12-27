@@ -9,8 +9,8 @@ class Clean(
     val big: List<Pair<String, Entry>>,
     /** Files that are the same to the last byte, the oldest first. */
     val twins: List<List<Pair<String, Entry>>>,
-    val empty: List<Pair<String, Entry>>,
     val apps: List<Pair<String, Entry>>,
+    val idle: Idle,
 ) {
     /** What the copies beyond the first take. */
     val twinSize: Long get() = twins.sumOf { group -> group.drop(1).sumOf { it.second.size } }
@@ -21,39 +21,23 @@ class Clean(
         /** Smaller ones are not worth the user's time. */
         private const val SMALL = 20_000L
 
-        /** Folders that Android or the user expects to find, even empty. */
-        private fun kept(path: String) = Paths.parts(path).size == 1 || path.startsWith("Android/")
-
         fun scan(drive: Drive, isInstalled: (String) -> Boolean, cancelled: () -> Boolean = { false }, onStep: (String) -> Unit = {}): Clean {
             val files = mutableListOf<Pair<String, Entry>>()
-            val folders = LinkedHashMap<String, Entry>()
-            val full = HashSet<String>()
-
-            // A folder that holds something, and every folder above it.
-            fun fill(path: String) {
-                var up = path
-                while (up.isNotEmpty() && full.add(up)) up = Paths.parent(up)
-            }
+            val folders = Idle.Reader()
             onStep("Lecture des dossiers")
             drive.walk("") { path, entry ->
                 if (cancelled()) throw CancellationException()
                 if (path == Bin.FOLDER || path == "Android/data" || path == "Android/obb") return@walk false
-                if (entry.dir) folders[path] = entry else {
-                    // A hidden file, such as .nomedia, still means something.
-                    if (!entry.hidden) files += path to entry
-                }
-                if (!entry.dir) fill(Paths.parent(path))
+                folders.see(path, entry)
+                // A hidden file, such as .nomedia, is not junk.
+                if (!entry.dir && !entry.hidden) files += path to entry
                 true
             }
-            // One that cannot be read may hold anything.
-            folders.keys.filter { it !in full }.forEach { try { drive.list(it) } catch (_: IOException) { fill(it) } }
-            // Only the top one of folders that are empty together.
-            val empty = folders.filterKeys { it !in full && !kept(it) }
-            val tops = empty.filterKeys { Paths.parent(it) !in empty }.map { it.key to it.value.copy(name = Paths.name(it.key)) }
             return Clean(
                 files.filter { it.second.size >= BIG }.sortedByDescending { it.second.size },
-                twins(drive, files, cancelled, onStep), tops.filterNot { Paths.name(it.first).startsWith(".") },
+                twins(drive, files, cancelled, onStep),
                 files.filter { (path, entry) -> Kind.of(entry) == Kind.APP && isInstalled(path) },
+                folders.done(drive),
             )
         }
 

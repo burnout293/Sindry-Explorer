@@ -29,6 +29,8 @@
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Its own updates only, and only when the user chose « Automatique ». -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
@@ -75,6 +77,14 @@
             </intent-filter>
         </receiver>
         <service android:name=".web.ArrivalJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Looks for new versions on GitHub. -->
+        <service android:name=".update.UpdateWork" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".update.UpdateReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Tiles of the quick settings. These names must never change: Android would drop the tiles. -->
         <service android:name=".tiles.PcTile" android:exported="true" android:icon="@drawable/t_pc" android:label="@string/tile_pc" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

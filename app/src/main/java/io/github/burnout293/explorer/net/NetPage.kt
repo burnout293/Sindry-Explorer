@@ -64,20 +64,7 @@ fun NetPage() {
     val scope = rememberCoroutineScope()
     SimplePage("Réseau") {
         if (servers.isEmpty()) Empty(R.drawable.g_network, "Ajoute ton PC, ton NAS, ta box ou un serveur : ses fichiers s’ouvrent comme un dossier du téléphone.")
-        servers.forEach { server ->
-            Line(server.protocol.glyph, server.name, "${server.protocol.label}, ${server.host}", trailing = {
-                GlyphButton(R.drawable.g_ellipsis_vertical, "Modifier ${server.name}") {
-                    shell.sheet {
-                        SheetBody(server.name) {
-                            Line(R.drawable.g_pencil, "Modifier") { shell.sheet { ServerSheet(server) } }
-                            Line(R.drawable.g_trash_2, "Oublier", "Les fichiers du serveur ne changent pas") {
-                                shell.sheet { ConfirmSheet("Oublier ${server.name} ?", "Seule la connexion est retirée d’Explorer. Les fichiers du serveur ne changent pas.", "Oublier") { shell.closeSheet(); actions.forget(server) } }
-                            }
-                        }
-                    }
-                }
-            }) { shell.open(Place(server.driveId)) }
-        }
+        servers.forEach { ServerLine(it) }
         Flow(Modifier.padding(top = 14.dp)) {
             PillButton("Ajouter une connexion", main = true, glyph = R.drawable.g_plus) { shell.sheet { ServerSheet(null) } }
             PillButton(if (looking) "Recherche en cours" else "Chercher autour", glyph = R.drawable.g_wifi) {
@@ -98,6 +85,24 @@ fun NetPage() {
     }
 }
 
+@Composable
+fun ServerLine(server: Server) {
+    val actions = LocalActions.current
+    val shell = actions.shell
+    Line(server.protocol.glyph, server.name, "${server.protocol.label}, ${server.host}", trailing = {
+        GlyphButton(R.drawable.g_ellipsis_vertical, "Modifier ${server.name}") {
+            shell.sheet {
+                SheetBody(server.name) {
+                    Line(R.drawable.g_pencil, "Modifier") { shell.sheet { ServerSheet(server) } }
+                    Line(R.drawable.g_trash_2, "Oublier", "Les fichiers du serveur ne changent pas") {
+                        shell.sheet { ConfirmSheet("Oublier ${server.name} ?", "Seule la connexion est retirée d’Explorer. Les fichiers du serveur ne changent pas.", "Oublier") { shell.closeSheet(); actions.forget(server) } }
+                    }
+                }
+            }
+        }
+    }) { shell.open(Place(server.driveId)) }
+}
+
 fun Actions.forget(server: Server) {
     app.drives.remove(server.driveId)
     app.store.edit { c -> c.copy(servers = c.servers.filter { it.id != server.id }, favourites = c.favourites.filter { it.drive != server.driveId }) }
@@ -105,7 +110,7 @@ fun Actions.forget(server: Server) {
 
 /** [old] has an empty id when it comes from a search. */
 @Composable
-fun ServerSheet(old: Server?) {
+fun ServerSheet(old: Server?, cloud: Boolean = old?.cloud == true) {
     val actions = LocalActions.current
     val shell = actions.shell
     val scope = rememberCoroutineScope()
@@ -152,7 +157,7 @@ fun ServerSheet(old: Server?) {
         scope.launch {
             // A path of an SMB share is written "share/folder".
             val clean = if (protocol == Protocol.SFTP || protocol == Protocol.FTP) path.trim() else Paths.parts(path.trim().replace('\\', '/')).joinToString("/")
-            var server = Server(if (known) old.id else UUID.randomUUID().toString(), protocol, name.trim().ifEmpty { where }, where, number, user.trim(), Safe.lock(secret), clean, secure, print)
+            var server = Server(if (known) old.id else UUID.randomUUID().toString(), protocol, name.trim().ifEmpty { where }, where, number, user.trim(), Safe.lock(secret), clean, secure, print, cloud)
             val failure = withContext(Dispatchers.IO) {
                 try {
                     val drive = server.drive(secret) { server = server.copy(print = it) }
@@ -167,8 +172,7 @@ fun ServerSheet(old: Server?) {
             val unknown = failure?.let(Trust::reason) as? UnknownServer
             when {
                 failure == null -> {
-                    actions.app.drives.remove(server.driveId)
-                    actions.app.store.edit { c -> c.copy(servers = if (known) c.servers.map { if (it.id == server.id) server else it } else c.servers + server) }
+                    actions.keep(server)
                     shell.closeSheet()
                     shell.open(Place(server.driveId))
                 }
@@ -184,13 +188,7 @@ fun ServerSheet(old: Server?) {
     }
 
     val unknown = asked
-    if (unknown != null) return SheetBody("Ce serveur est-il le tien ?", "Son certificat n’est garanti par personne. C’est courant pour un appareil de la maison. Explorer retiendra son empreinte et refusera tout autre certificat à sa place.") {
-        Text(unknown.chunked(24).joinToString("\n"), Modifier.padding(vertical = 10.dp), style = Type.small.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
-        Flow {
-            PillButton("Faire confiance", main = true) { print = unknown; asked = null; connect() }
-            PillButton("Annuler") { asked = null }
-        }
-    }
+    if (unknown != null) return TrustSheet(unknown, { print = unknown; asked = null; connect() }) { asked = null }
     SheetBody(if (known) "Modifier la connexion" else "Nouvelle connexion") {
         Column(Modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp)) {
             Choices(Protocol.entries.map { it to it.label }, protocol) { protocol = it; secure = it == Protocol.DAV; wrong = ""; print = "" }

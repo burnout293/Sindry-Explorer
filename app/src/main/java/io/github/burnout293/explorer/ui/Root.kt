@@ -23,6 +23,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,14 +85,14 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
         activity.wish.value = null
         if (!late) actions.grant(asked)
     }
-    BackHandler { if (!shell.back()) activity.moveTaskToBack(true) }
+    BackHandler { if (shell.frame.drawer) shell.frame.drawer = false else if (!shell.back()) activity.moveTaskToBack(true) }
 
     CompositionLocalProvider(LocalConfig provides config, LocalLook provides look, LocalActions provides actions) {
         MaterialTheme(darkColorScheme(primary = look.accent, onPrimary = look.onAccent, surface = look.sheet)) {
             BoxWithConstraints(Modifier.fillMaxSize().background(look.veil).background(look.page)) {
                 val height = maxHeight
                 // Long lists need a darker veil over the wallpaper to stay readable.
-                if (config.style == LookStyle.GLASS && canBlur && shell.page != Page.Home) Box(Modifier.fillMaxSize().background(Color(0xFF080B14).copy(alpha = .41f)))
+                if (config.style == LookStyle.GLASS && canBlur && shell.frame.shown.any { it.page != Page.Home }) Box(Modifier.fillMaxSize().background(Color(0xFF080B14).copy(alpha = .41f)))
                 when {
                     locked -> Gate("Explorer est verrouillé", "Ton empreinte ou ton code ouvre tes fichiers.", "Déverrouiller", R.drawable.g_lock, activity::unlock)
                     !allowed -> Gate(
@@ -94,11 +101,15 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
                         "Autoriser", R.drawable.g_folder_open, activity::askStorage,
                     )
                     else -> Column(Modifier.fillMaxSize().imePadding()) {
-                        Box(Modifier.weight(1f)) {
-                            val page = shell.page
-                            key(page) {
+                        // Held sideways, the phone may have its buttons or its camera on a side. A photo goes under them.
+                        val sides = if (shell.frame.split || shell.page !is Page.View) Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)) else Modifier
+                        Box(Modifier.weight(1f).then(sides)) {
+                            FrameView { page ->
                                 when (page) {
                                     Page.Home -> HomePage()
+                                    Page.HomeEdit -> HomeEditPage()
+                                    Page.Updates -> UpdatesPage()
+                                    Page.Idle -> IdlePage()
                                     Page.Browse -> BrowsePage()
                                     is Page.Find -> FindPage(page)
                                     Page.Settings -> SettingsPage()
@@ -120,6 +131,7 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
                         }
                     }
                 }
+                if (!locked && allowed) Drawer()
                 JobStrip(Modifier.align(Alignment.TopCenter))
                 Sheets(shell, height)
                 MessageBar(shell, Modifier.align(Alignment.BottomCenter))
@@ -194,19 +206,19 @@ private fun Sheets(shell: Shell, height: Dp) {
 @Composable
 private fun MessageBar(shell: Shell, modifier: Modifier) {
     var last by remember { mutableStateOf(Message("")) }
-    val message = shell.message
+    val message = shell.frame.message
     if (message != null) last = message
     LaunchedEffect(message) {
         if (message != null) {
             delay(if (message.action != null) 6000 else 3200)
-            shell.message = null
+            shell.frame.message = null
         }
     }
     AnimatedVisibility(message != null, modifier.navigationBarsPadding().padding(bottom = 84.dp, start = 24.dp, end = 24.dp), enter = fadeIn(), exit = fadeOut()) {
         Row(Modifier.background(Color(0xFFF4F6F8), RoundedCornerShape(10.dp)), verticalAlignment = Alignment.CenterVertically) {
             Text(last.text, Modifier.weight(1f, fill = false).padding(horizontal = 16.dp, vertical = 11.dp), style = Type.label, color = Color(0xFF16202B))
             last.action?.let {
-                Text(it, Modifier.clip(RoundedCornerShape(10.dp)).clickable { last.run(); shell.message = null }.padding(horizontal = 16.dp, vertical = 12.dp), style = Type.label, color = Color(0xFF2B4FC4))
+                Text(it, Modifier.clip(RoundedCornerShape(10.dp)).clickable { last.run(); shell.frame.message = null }.padding(horizontal = 16.dp, vertical = 12.dp), style = Type.label, color = Color(0xFF2B4FC4))
             }
         }
     }

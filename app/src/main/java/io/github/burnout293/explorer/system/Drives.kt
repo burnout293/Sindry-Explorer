@@ -1,6 +1,7 @@
 package io.github.burnout293.explorer.system
 
 import io.github.burnout293.explorer.cloud.drive
+import io.github.burnout293.explorer.cloud.pass
 import io.github.burnout293.explorer.data.ConfigStore
 import io.github.burnout293.explorer.files.Drive
 import io.github.burnout293.explorer.files.RootDrive
@@ -20,7 +21,7 @@ class Drives(private val storage: Storage, private val store: ConfigStore) {
             else -> config.servers.firstOrNull { it.driveId == id }?.let { server ->
                 server.drive(Safe.unlock(server.secret)) { print -> store.edit { c -> c.copy(servers = c.servers.map { if (it.id == server.id) it.copy(print = print) else it }) } }
             } ?: config.clouds.firstOrNull { it.driveId == id }?.let { cloud ->
-                cloud.drive(config.keys[cloud.service] ?: return null) { pass -> store.edit { c -> c.copy(clouds = c.clouds.map { if (it.id == cloud.id) it.copy(pass = pass) else it }) } }
+                cloud.drive(config.pass(cloud.service) ?: return null) { pass -> store.edit { c -> c.copy(clouds = c.clouds.map { if (it.id == cloud.id) it.copy(pass = pass) else it }) } }
             }
         } ?: return null
         return others.putIfAbsent(id, made) ?: made

@@ -24,6 +24,8 @@ data class Server(
     val secure: Boolean = false,
     /** Fingerprint of the server as first seen: another one later may be an impostor. */
     val print: String = "",
+    /** Also listed with the clouds. */
+    val cloud: Boolean = false,
 ) {
     /** [onPrint] is told the fingerprint of a server seen for the first time. */
     fun drive(password: String, onPrint: (String) -> Unit = {}): Drive = when (protocol) {

@@ -91,6 +91,10 @@ class MainActivity : ComponentActivity() {
             shell.turnTo(Page.Devices)
             return false
         }
+        if (intent.action == UPDATES) {
+            shell.turnTo(Page.Updates)
+            return false
+        }
         val asked = intent.getStringExtra(TICKET)?.let(app.tickets::take) ?: if (intent.action != TileService.ACTION_QS_TILE_PREFERENCES) null else {
             @Suppress("DEPRECATION")
             val tile = intent.getParcelableExtra<ComponentName>(Intent.EXTRA_COMPONENT_NAME)?.className
@@ -119,8 +123,14 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.shown = true
+    }
+
     override fun onStop() {
         away = true
+        app.shown = false
         super.onStop()
     }
 
@@ -222,6 +232,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val TICKET = "ticket"
+        const val UPDATES = "explorer.UPDATES"
         private const val MAX_BLUR_DP = 26
     }
 }

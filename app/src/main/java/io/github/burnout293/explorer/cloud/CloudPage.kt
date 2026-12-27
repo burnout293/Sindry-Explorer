@@ -23,6 +23,9 @@ import io.github.burnout293.explorer.files.FilesException
 import io.github.burnout293.explorer.files.Report
 import io.github.burnout293.explorer.files.trouble
 import io.github.burnout293.explorer.jobs.Outcome
+import io.github.burnout293.explorer.net.Brand
+import io.github.burnout293.explorer.net.NasSheet
+import io.github.burnout293.explorer.net.ServerLine
 import io.github.burnout293.explorer.system.Safe
 import io.github.burnout293.explorer.ui.ConfirmSheet
 import io.github.burnout293.explorer.ui.Field
@@ -41,8 +44,8 @@ import io.github.burnout293.explorer.ui.Type
 import java.io.IOException
 import java.util.UUID
 
-fun Cloud.drive(key: Key, onPass: (String) -> Unit): Drive {
-    val account = Account(service, key.id, Safe.unlock(key.secret), Safe.unlock(pass)) { onPass(Safe.lock(it)) }
+fun Cloud.drive(key: Pass, onPass: (String) -> Unit): Drive {
+    val account = Account(service, key.id, key.secret, Safe.unlock(pass)) { onPass(Safe.lock(it)) }
     return when (service) {
         Service.GOOGLE -> GoogleDrive(driveId, name, account)
         Service.ONEDRIVE -> OneDrive(driveId, name, account)
@@ -62,7 +65,7 @@ private val Service.steps
     get() = when (this) {
         Service.GOOGLE -> listOf(
             "Crée un projet, puis active « Google Drive API ».",
-            "Écran de consentement : type Externe, et ajoute ton adresse dans les utilisateurs test.",
+            "Écran de consentement : type Externe, puis publie l’application (« En production ») : sinon Google coupe l’accès au bout de 7 jours.",
             "Identifiants, Créer, ID client OAuth, type « Application de bureau ».",
             "Copie ici l’ID client et le code secret.",
         )
@@ -105,14 +108,17 @@ fun CloudPage() {
                 }
             }) { shell.open(Place(cloud.driveId)) }
         }
+        config.servers.filter { it.cloud }.forEach { ServerLine(it) }
         Heading("Ajouter un compte")
         Service.entries.forEach { service ->
-            val key = config.keys[service]
+            val key = remember(config.keys) { config.pass(service) }
             Line(R.drawable.g_plus, service.label, if (key == null) "À préparer une première fois" else "Prêt : la connexion se fait dans ton navigateur", trailing = {
                 if (key != null) GlyphButton(R.drawable.g_pencil, "Identifiant ${service.label}") { shell.sheet { KeySheet(service) } }
             }) { if (key == null) shell.sheet { KeySheet(service) } else actions.signIn(service, null) }
         }
-        Text("Ton mot de passe n’est jamais vu par Explorer. L’accès donné par le service est chiffré sur ce téléphone et n’en sort pas.", Modifier.padding(top = 14.dp), style = Type.small, color = LocalLook.current.dim)
+        Heading("Mon NAS ou un autre cloud")
+        Brand.entries.forEach { brand -> Line(if (brand == Brand.NEXTCLOUD || brand == Brand.OTHER) R.drawable.g_cloud else R.drawable.g_hard_drive, brand.label, brand.note) { shell.sheet { NasSheet(brand) } } }
+        Text("Pour Google Drive, OneDrive et Dropbox, ton mot de passe n’est jamais vu par Explorer. L’accès donné par le service est chiffré sur ce téléphone et n’en sort pas.", Modifier.padding(top = 14.dp), style = Type.small, color = LocalLook.current.dim)
     }
 }
 
@@ -155,8 +161,8 @@ private fun back(service: Service) = if (service == Service.ONEDRIVE) "http://lo
 
 /** [old]: the account to connect again. */
 fun Actions.signIn(service: Service, old: Cloud?) {
-    val key = app.store.config.value.keys[service] ?: return
-    val door = SignIn(service, key.id, Safe.unlock(key.secret))
+    val key = app.store.config.value.pass(service) ?: return
+    val door = SignIn(service, key.id, key.secret)
     var pass: String? = null
     var why: String? = null
     val listener = try { Return() } catch (_: IOException) { return shell.say("Une connexion est déjà en cours") }

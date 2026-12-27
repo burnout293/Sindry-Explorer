@@ -37,6 +37,7 @@ import io.github.burnout293.explorer.files.ByName
 import io.github.burnout293.explorer.files.Clean
 import io.github.burnout293.explorer.files.Entry
 import io.github.burnout293.explorer.files.FilesException
+import io.github.burnout293.explorer.files.Idle
 import io.github.burnout293.explorer.files.LocalDrive
 import io.github.burnout293.explorer.files.Paths
 import io.github.burnout293.explorer.files.Report
@@ -120,12 +121,11 @@ private fun Clean.of(what: Junk): List<List<Pair<String, Entry>>> = when (what) 
     Junk.TWINS -> twins
     Junk.BIG -> big.map(::listOf)
     Junk.APPS -> apps.map(::listOf)
-    Junk.EMPTY -> empty.map(::listOf)
 }
 
 private fun Clean.left(drive: LocalDrive?): Clean {
     fun here(all: List<Pair<String, Entry>>) = all.filter { drive?.file(it.first)?.exists() == true }
-    return Clean(here(big), twins.map(::here).filter { it.size > 1 }, here(empty), here(apps))
+    return Clean(here(big), twins.map(::here).filter { it.size > 1 }, here(apps), idle)
 }
 
 @Composable
@@ -152,7 +152,9 @@ fun CleanPage() {
             line(Junk.TWINS, R.drawable.g_files, found.twins.sumOf { it.size - 1 }, found.twinSize)()
             line(Junk.BIG, R.drawable.g_film, found.big.size, found.big.sumOf { it.second.size })()
             line(Junk.APPS, R.drawable.g_package, found.apps.size, found.apps.sumOf { it.second.size })()
-            line(Junk.EMPTY, R.drawable.g_folder, found.empty.size, 0)()
+            val months = LocalConfig.current.oldMonths
+            val (none, old) = remember(found, months) { found.idle.empty.size to found.idle.old(Idle.before(months)).size }
+            Line(R.drawable.g_folder, "Dossiers vides ou anciens", "${if (none == 0) "Aucun vide" else if (none == 1) "1 vide" else "$none vides"}, $old sans changement depuis ${span(months)}") { shell.go(Page.Idle) }
             Flow(Modifier.padding(top = 16.dp)) {
                 PillButton("Chercher à nouveau", glyph = R.drawable.g_refresh_cw) { shell.cleaning = null; app.jobs.changed() }
                 PillButton("Ouvrir la corbeille", glyph = R.drawable.g_trash_2) { shell.go(Page.Trash) }
@@ -186,7 +188,7 @@ fun SweepPage(what: Junk) {
                 if (group.size > 1) item(key = "g" + group[0].first) { Heading("${group.size} fois ${Texts.size(group[0].second.size)}") }
                 items(group, key = { it.first }) { (path, entry) ->
                     ListLine(
-                        entry.name, listOfNotNull(Paths.parent(path).ifEmpty { "Stockage interne" }, if (entry.dir) null else Texts.size(entry.size)).joinToString(", "), { toggle(path, group) },
+                        entry.name, listOfNotNull(Paths.parent(path).ifEmpty { "Stockage principal" }, if (entry.dir) null else Texts.size(entry.size)).joinToString(", "), { toggle(path, group) },
                         leading = { Face(Place(phone.drive, path), entry, Modifier.size(42.dp)) },
                         trailing = {
                             if (!entry.dir) GlyphButton(R.drawable.g_folder_open, "Ouvrir son dossier") { shell.open(Place(phone.drive, Paths.parent(path))) }

@@ -2,10 +2,13 @@ package io.github.burnout293.explorer.data
 
 import io.github.burnout293.explorer.files.SortBy
 import io.github.burnout293.explorer.net.Server
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 enum class LookStyle(val label: String) { GLASS("Verre flouté"), INK("Encre"), WALLPAPER("Couleurs du fond") }
-enum class HomeStyle(val label: String) { LIST("Liste"), TILES("Tuiles") }
+/** The grid keeps the name that the older tiles had in the saved settings. */
+@Serializable
+enum class HomeStyle(val label: String) { LIST("Liste"), @SerialName("TILES") GRID("Grille") }
 enum class ViewAs(val label: String) { LIST("Liste"), GRID("Grille"), COLUMNS("Colonnes") }
 
 /** A place in a drive. */
@@ -29,7 +32,15 @@ data class Config(
     val servers: List<Server> = emptyList(),
     val clouds: List<io.github.burnout293.explorer.cloud.Cloud> = emptyList(),
     val keys: Map<io.github.burnout293.explorer.cloud.Service, io.github.burnout293.explorer.cloud.Key> = emptyMap(),
+    /** Folders with a shortcut on the first page. */
     val favourites: List<Place> = emptyList(),
+    /** The first page: the order of its slots, those sent to "Plus…", their icons, and the bar of the storage. See HomeLayout. */
+    val order: List<String> = emptyList(),
+    val away: Set<String> = emptySet(),
+    val badges: Map<String, Badge> = emptyMap(),
+    val gauge: Boolean = true,
+    /** A folder is old when nothing changed in it for that many months. */
+    val oldMonths: Int = 12,
     /** The quick settings tiles that are in the panel of Android, by name. */
     val tiles: Set<String> = emptySet(),
     val pc: PcConfig = PcConfig(),

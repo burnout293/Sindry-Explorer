@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,15 +89,20 @@ fun <T> Choices(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit
 
 @Composable
 fun SwitchLine(text: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    val look = LocalLook.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 50.dp).toggleable(on, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(text, Modifier.weight(1f), style = Type.body)
-        Box(Modifier.size(48.dp, 28.dp).clip(CircleShape).background(if (on) look.accent else look.rule).padding(3.dp)) {
-            Box(Modifier.size(22.dp).align(if (on) Alignment.CenterEnd else Alignment.CenterStart).background(if (on) look.onAccent else Color.White, CircleShape))
-        }
+        SwitchMark(on)
+    }
+}
+
+@Composable
+fun SwitchMark(on: Boolean) {
+    val look = LocalLook.current
+    Box(Modifier.size(48.dp, 28.dp).clip(CircleShape).background(if (on) look.accent else look.rule).padding(3.dp)) {
+        Box(Modifier.size(22.dp).align(if (on) Alignment.CenterEnd else Alignment.CenterStart).background(if (on) look.onAccent else Color.White, CircleShape))
     }
 }
 
@@ -114,8 +120,8 @@ fun ValueLine(text: String, value: String, onClick: () -> Unit) = Row(
 }
 
 @Composable
-fun ListLine(title: String, detail: String? = null, onClick: (() -> Unit)? = null, leading: @Composable () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 58.dp).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(vertical = 6.dp),
+fun ListLine(title: String, detail: String? = null, onClick: (() -> Unit)? = null, onLong: (() -> Unit)? = null, leading: @Composable () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 58.dp).then(if (onClick != null) Modifier.combinedClickable(role = Role.Button, onLongClick = onLong, onClick = onClick) else Modifier).padding(vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp),
 ) {
     // Icons and tiles have different sizes: the texts must still line up.
@@ -128,8 +134,8 @@ fun ListLine(title: String, detail: String? = null, onClick: (() -> Unit)? = nul
 }
 
 @Composable
-fun Tile(content: @Composable () -> Unit) =
-    Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(LocalLook.current.card), contentAlignment = Alignment.Center) { content() }
+fun Tile(size: Dp = 42.dp, content: @Composable () -> Unit) =
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * .31f)).background(LocalLook.current.card), contentAlignment = Alignment.Center) { content() }
 
 @Composable
 fun Field(
@@ -175,13 +181,22 @@ fun FieldValue(
 
 /** Title of a page, with what can be done from it. */
 @Composable
-fun TopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, @DrawableRes back: Int = io.github.burnout293.explorer.R.drawable.g_arrow_left, actions: @Composable RowScope.() -> Unit = {}) = Row(
-    modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = if (onBack == null) 18.dp else 6.dp, end = 6.dp),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    if (onBack != null) GlyphButton(back, "Retour", onClick = onBack)
-    Text(title, Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 4.dp), style = if (onBack == null) Type.title else Type.heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    actions()
+fun TopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, @DrawableRes back: Int = io.github.burnout293.explorer.R.drawable.g_arrow_left, tabs: Boolean = true, split: Boolean = true, actions: @Composable RowScope.() -> Unit = {}) {
+    val spot = LocalSpot.current
+    val frame = LocalActions.current.shell.frame
+    val panel = tabs && spot?.index == 0
+    val halved = spot?.split == true
+    Row(modifier.fillMaxWidth().heightIn(min = if (halved) 48.dp else 56.dp).padding(start = if (onBack == null && !panel) 18.dp else 6.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) GlyphButton(back, "Retour", onClick = onBack)
+        if (panel) GlyphButton(io.github.burnout293.explorer.R.drawable.g_panel_left, "Onglets ouverts") { frame.drawer = true }
+        Text(
+            title, Modifier.weight(1f).padding(start = if (onBack == null && !panel) 0.dp else 4.dp), style = if (halved) Type.strong else if (onBack == null) Type.title else Type.heading,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        actions()
+        if (halved) GlyphButton(io.github.burnout293.explorer.R.drawable.g_x, "Fermer cette partie") { frame.unsplit(spot.tab) }
+        else if (tabs && split && spot != null) GlyphButton(io.github.burnout293.explorer.R.drawable.g_square_split_vertical, "Vue scindée") { frame.splitWith() }
+    }
 }
 
 /** Shares of a whole, side by side. */
