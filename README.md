@@ -126,6 +126,17 @@ JDK 17 ou plus récent et SDK Android.
 Une partie des tests lance de vrais serveurs et de vrais outils (Samba, OpenSSH, ntfs-3g, 7-Zip…)
 s'ils sont présents, et passe son tour sinon. La clé de signature n'est jamais dans les sources.
 
+### Publier avec GitHub
+
+Une seule fois : enregistre le secret `SIGNATURE_ZIP` (le fichier de la clé, en base64) dans
+*Settings > Secrets and variables > Actions*. Un secret est chiffré et n'est montré à personne ; la clé,
+elle, ne va jamais dans les fichiers du dépôt ni dans une version publiée.
+
+Ensuite, à chaque version : onglet *Actions*, *Publier*, *Run workflow*. GitHub teste, signe, contrôle
+et publie la version écrite dans `app/build.gradle.kts`, avec le texte de `nouveautes/<version>.md` s'il
+existe. Il garde les 3 derniers correctifs, la dernière version de la mineure précédente et celle de la
+majeure précédente. Une version déjà publiée n'est jamais remplacée.
+
 ## Le code
 
 | Dossier | Rôle |
