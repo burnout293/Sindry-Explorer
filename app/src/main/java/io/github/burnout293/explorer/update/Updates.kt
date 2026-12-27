@@ -134,7 +134,8 @@ class Updates(
         if (mode == UpdateMode.OFF) return
         if (id == CHECK) check()
         val found = state.value.found ?: return
-        if (mode == UpdateMode.TELL) return tell(found)
+        // Without the agreement of the user, Android would ask for it, then forget the version.
+        if (mode == UpdateMode.TELL || !allowed) return tell(found)
         // A file refused once would be refused every day, and a question already asked is not asked again.
         if (notes.getString("refused", null) != found.toJson() && notes.getString("asked", null) != found.version) install(alone = true)
     }

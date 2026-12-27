@@ -104,7 +104,7 @@ s'identifie dans le navigateur et donne à Explorer un mot de passe à part, qui
 
 Une fois par jour, l'appli regarde la dernière version publiée dans ce dépôt. *Prévenir* envoie une
 notification ; *Automatique* télécharge et installe quand l'appli est fermée, sans copie en cours ni PC
-connecté ; *Ne rien faire* ne contacte personne. Les données mobiles ne servent que si on le permet. Un
+connecté, une fois l'accord « Autoriser cette source » donné à Android ; *Ne rien faire* ne contacte personne. Les données mobiles ne servent que si on le permet. Un
 fichier doit venir de ce dépôt, avoir la taille et l'empreinte annoncées, et la signature de la version en place.
 
 ## Limites connues
