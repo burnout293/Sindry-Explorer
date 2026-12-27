@@ -1,5 +1,6 @@
 package io.github.burnout293.explorer.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,28 +26,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import io.github.burnout293.explorer.BuildConfig
 import io.github.burnout293.explorer.R
-import io.github.burnout293.explorer.data.HomeStyle
-import io.github.burnout293.explorer.data.LookStyle
 import io.github.burnout293.explorer.data.Place
-import io.github.burnout293.explorer.data.ViewAs
 import io.github.burnout293.explorer.files.Bin
 import io.github.burnout293.explorer.files.Drive
 import io.github.burnout293.explorer.files.Entry
 import io.github.burnout293.explorer.files.Kind
 import io.github.burnout293.explorer.files.Paths
-import io.github.burnout293.explorer.files.RootDrive
 import io.github.burnout293.explorer.files.Texts
 import io.github.burnout293.explorer.files.walk
-import io.github.burnout293.explorer.system.Drives
 import io.github.burnout293.explorer.system.Storage
-import java.text.Normalizer
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.Dispatchers
@@ -54,58 +52,24 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A page that scrolls as a whole. */
-@Composable
-fun SimplePage(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val shell = LocalActions.current.shell
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TopBar(title, { shell.back() })
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 28.dp).navigationBarsPadding(), content = content)
-    }
+/** Where the page scrolls to when a heading was asked for. */
+class Aim(val tab: Tab, val scroll: ScrollState) {
+    var body: LayoutCoordinates? = null
 }
 
+val LocalAim = staticCompositionLocalOf<Aim?> { null }
+
+/** A page that scrolls as a whole. [find]: a page of settings, with their search. */
 @Composable
-fun SettingsPage() {
-    val actions = LocalActions.current
-    val config = LocalConfig.current
-    val store = actions.app.store
-    SimplePage("Réglages") {
-        Heading("Apparence")
-        Choices(LookStyle.entries.map { it to it.label }, config.style) { v -> store.edit { it.copy(style = v) } }
-        Heading("Accueil")
-        Choices(HomeStyle.entries.map { it to it.label }, config.home) { v -> store.edit { it.copy(home = v) } }
-        Line(R.drawable.g_pencil, "Personnaliser l’accueil", "Ordre, outils visibles, icônes, raccourcis") { actions.shell.go(Page.HomeEdit) }
-        Heading("Affichage des dossiers")
-        Choices(ViewAs.entries.map { it to it.label }, config.view) { v -> store.edit { it.copy(view = v) } }
-        SwitchLine("Fichiers cachés", config.hidden) { v -> store.edit { it.copy(hidden = v) } }
-        Heading("Corbeille")
-        Text("Ce qui attend depuis plus longtemps est effacé à l’ouverture d’Explorer.", Modifier.padding(bottom = 10.dp), style = Type.small, color = LocalLook.current.dim)
-        Choices(listOf(7 to "7 jours", 30 to "30 jours", 0 to "Jamais vidée"), config.binDays) { v -> store.edit { it.copy(binDays = v) } }
-        Heading("Sécurité")
-        SwitchLine("Verrouiller Explorer avec l’empreinte ou le code", config.lock) { v -> store.edit { it.copy(lock = v) } }
-        Heading("Volet d’Android")
-        Line(R.drawable.g_layout_grid, "Tuiles rapides", "Accès PC et envoi par QR") { actions.shell.go(Page.Tiles) }
-        Heading("Système")
-        SwitchLine("Accès root", config.root) { on ->
-            if (!on) {
-                store.edit { it.copy(root = false, rootWrite = false) }
-                actions.app.drives.remove(Drives.ROOT)
-            } else actions.quietly({ RootDrive().works() }) { ok -> if (ok) store.edit { it.copy(root = true) } else actions.shell.say("Ce téléphone ne donne pas d’accès root") }
+fun SimplePage(title: String, find: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val shell = LocalActions.current.shell
+    val scroll = rememberScrollState()
+    val aim = remember(shell.tab, scroll) { Aim(shell.tab, scroll) }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        TopBar(title, { shell.back() }) { if (find) GlyphButton(R.drawable.g_search, "Chercher un réglage") { shell.go(Page.Seek) } }
+        CompositionLocalProvider(LocalAim provides aim) {
+            Column(Modifier.weight(1f).verticalScroll(scroll).onPlaced { aim.body = it }.padding(start = 18.dp, end = 18.dp, bottom = 28.dp).navigationBarsPadding(), content = content)
         }
-        if (config.root) SwitchLine("Écriture en root", config.rootWrite) { on ->
-            fun set() {
-                store.edit { it.copy(rootWrite = on) }
-                actions.app.drives.remove(Drives.ROOT)
-            }
-            if (!on) set() else actions.shell.sheet {
-                ConfirmSheet("Autoriser l’écriture en root ?", "Une erreur dans le système peut empêcher le téléphone de démarrer, et il n’y a pas de corbeille.", "Autoriser") { actions.shell.closeSheet(); set() }
-            }
-        }
-        Heading("Mises à jour")
-        val updates by actions.app.updates.state.collectAsState()
-        Line(R.drawable.g_download, updates.mode.label, updates.found?.let { "La version ${it.version} est disponible" } ?: "Version ${BuildConfig.VERSION_NAME}") { actions.shell.go(Page.Updates) }
-        Heading("À propos")
-        Line(R.drawable.g_info, "Sindry Explorer ${BuildConfig.VERSION_NAME}", "Composants et licences") { actions.shell.go(Page.Licences) }
     }
 }
 
@@ -160,8 +124,6 @@ fun TrashPage() {
         }
     }
 }
-
-private fun plain(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD).filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }.lowercase()
 
 @Composable
 fun FindPage(page: Page.Find) {

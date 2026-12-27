@@ -59,6 +59,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // What each version brings, also shown by the page of the updates.
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("nouveautes"))
+
     buildFeatures {
         compose = true
         buildConfig = true

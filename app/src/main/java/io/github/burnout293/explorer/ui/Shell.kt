@@ -21,6 +21,9 @@ sealed interface Page {
     data object Browse : Page
     data class Find(val place: Place? = null) : Page
     data object Settings : Page
+    /** One line of the settings, opened. */
+    data class Group(val what: Rubric) : Page
+    data object Seek : Page
     data object Updates : Page
     data object Trash : Page
     data object Net : Page
@@ -72,6 +75,9 @@ class Tab {
     /** Where to come back when the top of an archive is left. */
     val ways = HashMap<String, Place>()
     var query by mutableStateOf("")
+
+    /** The heading that the page being opened must show. */
+    var aim by mutableStateOf<String?>(null)
 
     /** Asked before a page is left; true to stay. */
     var stay: (() -> Boolean)? = null
@@ -224,11 +230,18 @@ class Shell(val frame: Frame = Frame(), private val own: Tab? = null) {
         sheets.removeLastOrNull()
     }
 
-    fun go(page: Page) {
+    fun go(page: Page, aim: String? = null) {
         sheets.clear()
         stay = null
         if (page is Page.Find) query = ""
+        tab.aim = aim
         tab.push(page)
+    }
+
+    /** Leads from the search of the settings to a page, that takes its place: going back must not go through it again. */
+    fun found(page: Page, aim: String?) {
+        while (tab.steps.size > 1 && (this.page == Page.Seek || this.page == page || this.page is Page.Group || this.page == Page.Tiles || this.page == Page.Updates)) frame.onGone(tab.steps.removeAt(tab.steps.lastIndex))
+        go(page, aim)
     }
 
     fun open(place: Place) {

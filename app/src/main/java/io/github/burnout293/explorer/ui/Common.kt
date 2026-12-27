@@ -1,6 +1,7 @@
 package io.github.burnout293.explorer.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,18 +29,28 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 @Composable
 fun Glyph(@DrawableRes id: Int, label: String?, modifier: Modifier = Modifier, size: Dp = 22.dp, tint: Color = Color.White) =
@@ -218,7 +229,25 @@ fun Line(@DrawableRes glyph: Int, title: String, detail: String? = null, trailin
 fun Rule() = Box(Modifier.fillMaxWidth().heightIn(min = 1.dp, max = 1.dp).background(LocalLook.current.rule))
 
 @Composable
-fun Heading(text: String) = Text(text, Modifier.padding(top = 20.dp, bottom = 6.dp), style = Type.strong)
+fun Heading(text: String) {
+    val aim = LocalAim.current
+    val asked = aim != null && aim.tab.aim == text
+    var lit by remember { mutableStateOf(false) }
+    val own = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    LaunchedEffect(asked) {
+        if (!asked) return@LaunchedEffect
+        // What is above may still be growing.
+        delay(180)
+        val body = aim.body
+        val here = own[0]
+        if (body != null && here != null && body.isAttached && here.isAttached) aim.scroll.scrollTo(body.localPositionOf(here, Offset.Zero).y.toInt())
+        lit = true
+        aim.tab.aim = null
+    }
+    LaunchedEffect(lit) { if (lit) { delay(1600); lit = false } }
+    val light by animateColorAsState(if (lit) LocalLook.current.accent.copy(alpha = .28f) else Color.Transparent, label = "Titre trouvé")
+    Text(text, Modifier.onPlaced { own[0] = it }.padding(top = 14.dp).background(light, RoundedCornerShape(6.dp)).padding(top = 6.dp, bottom = 6.dp).semantics { heading() }, style = Type.strong)
+}
 
 @Composable
 fun Empty(@DrawableRes glyph: Int, text: String) = Column(

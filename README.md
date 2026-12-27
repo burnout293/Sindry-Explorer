@@ -152,4 +152,4 @@ majeure précédente. Une version déjà publiée n'est jamais remplacée.
 | `data/`, `system/` | configuration en un seul fichier JSON, stockage, applis, secrets chiffrés |
 
 Composants et licences : [licences.txt](app/src/main/assets/licences.txt), aussi lisible dans
-*Réglages*. Icônes [Lucide](licences/Lucide-ISC.txt), police [Archivo](licences/Archivo-OFL.txt).
+*Réglages*, *À propos*. Icônes [Lucide](licences/Lucide-ISC.txt), police [Archivo](licences/Archivo-OFL.txt).

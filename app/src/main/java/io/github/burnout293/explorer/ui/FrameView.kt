@@ -162,7 +162,8 @@ fun Actions.title(tab: Tab): String = when (val page = tab.page) {
     Page.HomeEdit -> "Personnaliser"
     Page.Browse -> title(tab.place)
     is Page.Find -> "Rechercher"
-    Page.Settings -> "Réglages"
+    Page.Settings, Page.Seek -> "Réglages"
+    is Page.Group -> page.what.title
     Page.Updates -> "Mises à jour"
     Page.Trash -> "Corbeille"
     Page.Net -> "Réseau"

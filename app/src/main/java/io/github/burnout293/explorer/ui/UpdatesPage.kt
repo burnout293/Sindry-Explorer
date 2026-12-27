@@ -1,15 +1,19 @@
 package io.github.burnout293.explorer.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -22,6 +26,9 @@ import io.github.burnout293.explorer.R
 import io.github.burnout293.explorer.files.Texts
 import io.github.burnout293.explorer.update.UpdateMode
 import io.github.burnout293.explorer.update.UpdateStep
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** What to do of a new version, and the one that waits. */
 @Composable
@@ -42,21 +49,17 @@ fun UpdatesPage() {
             updates.installNow()
         }
     }
-    @Composable fun hint(text: String) = Text(text, Modifier.padding(vertical = 8.dp), style = Type.small, color = LocalLook.current.dim)
+    val news by produceState(emptyList<String>()) { value = withContext(Dispatchers.IO) { actions.app.news() } }
 
-    SimplePage("Mises à jour") {
-        Choices(UpdateMode.entries.map { it to it.label }, now.mode) { mode ->
-            updates.choose(mode)
-            if (mode != UpdateMode.OFF && !canNotify) actions.activity.askNotifications()
+    SimplePage("Mises à jour", find = true) {
+        Column(Modifier.selectableGroup()) {
+            UpdateMode.entries.forEach { mode ->
+                RadioLine(mode.label, what(mode), mode == now.mode) {
+                    updates.choose(mode)
+                    if (mode != UpdateMode.OFF && !canNotify) actions.activity.askNotifications()
+                }
+            }
         }
-        hint(
-            when (now.mode) {
-                UpdateMode.AUTO -> if (Build.VERSION.SDK_INT >= 31) "Une fois par jour, Explorer cherche une nouvelle version et l’installe quand l’appli est fermée, sans copie en cours ni PC connecté."
-                else "Une fois par jour, Explorer cherche une nouvelle version et la télécharge. Ton Android te demandera ensuite de confirmer l’installation."
-                UpdateMode.TELL -> "Une fois par jour, Explorer cherche une nouvelle version et te prévient. Rien n’est téléchargé sans toi."
-                UpdateMode.OFF -> "Explorer ne cherche rien, sauf si tu touches « Vérifier maintenant »."
-            },
-        )
         if (now.mode == UpdateMode.AUTO) SwitchLine("Utiliser les données mobiles", now.mobile, updates::useMobile)
         if (now.mode == UpdateMode.TELL && !canNotify) {
             Text("Android bloque les notifications : la nouvelle version sera seulement annoncée ici.", Modifier.padding(vertical = 6.dp), style = Type.body)
@@ -70,7 +73,7 @@ fun UpdatesPage() {
         val found = now.found
         if (found != null) {
             Text("La version ${found.version} est disponible.", Modifier.padding(bottom = 6.dp), style = Type.body)
-            if (found.notes.isNotEmpty()) hint(found.notes)
+            if (found.notes.isNotEmpty()) Hint(found.notes)
         }
         val doing = when (now.step) {
             UpdateStep.NONE -> now.message
@@ -85,6 +88,24 @@ fun UpdatesPage() {
             }
             PillButton("Vérifier maintenant", glyph = R.drawable.g_refresh_cw, onClick = updates::checkNow)
         }
-        hint("Les nouvelles versions viennent de la page de Sindry Explorer sur GitHub. Elles doivent être signées par le même auteur que celle-ci.")
+        Hint("Les nouvelles versions viennent de la page de Sindry Explorer sur GitHub. Elles doivent être signées par le même auteur que celle-ci.")
+        if (news.isNotEmpty()) {
+            Heading("Nouveautés de cette version")
+            Facts(news)
+        }
     }
+}
+
+private fun what(mode: UpdateMode) = when (mode) {
+    UpdateMode.AUTO -> if (Build.VERSION.SDK_INT >= 31) "Une fois par jour, cherche une nouvelle version et l’installe quand l’appli est fermée, sans copie en cours ni PC connecté."
+    else "Une fois par jour, cherche une nouvelle version et la télécharge. Ton Android te demandera ensuite de confirmer l’installation."
+    UpdateMode.TELL -> "Une fois par jour, cherche une nouvelle version et te prévient. Rien n’est téléchargé sans toi."
+    UpdateMode.OFF -> "Ne cherche que si tu touches « Vérifier maintenant »."
+}
+
+/** What this version brought: the lines of nouveautes/<version>.md, the same that GitHub shows. */
+private fun Context.news(): List<String> = try {
+    assets.open("${BuildConfig.VERSION_NAME}.md").bufferedReader().use { it.readLines() }.filter { it.startsWith("- ") }.map { it.drop(2) }
+} catch (_: IOException) {
+    emptyList()
 }
