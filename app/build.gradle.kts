@@ -26,8 +26,8 @@ android {
         applicationId = "io.github.burnout293.explorer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.3.0"
+        versionCode = 9
+        versionName = "1.4.0"
     }
 
     signingConfigs {
@@ -75,6 +75,10 @@ android {
         resources.excludes += listOf("META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE*,NOTICE*,INDEX.LIST}", "META-INF/versions/**")
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     lint {
         warningsAsErrors = false
         abortOnError = true
@@ -106,6 +110,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }
 
 // The tests handle names with accents, whatever the language of the machine.

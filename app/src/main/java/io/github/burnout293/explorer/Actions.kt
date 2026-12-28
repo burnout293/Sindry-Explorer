@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Environment
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
+import io.github.burnout293.explorer.data.Backup
 import io.github.burnout293.explorer.data.Place
 import io.github.burnout293.explorer.data.withFolder
 import io.github.burnout293.explorer.data.withoutFolder
@@ -29,6 +30,9 @@ import io.github.burnout293.explorer.files.trouble
 import io.github.burnout293.explorer.files.walk
 import io.github.burnout293.explorer.files.zip
 import io.github.burnout293.explorer.jobs.Outcome
+import io.github.burnout293.explorer.link.AppLink
+import io.github.burnout293.explorer.link.AppLink.Companion.text
+import io.github.burnout293.explorer.link.Hub
 import io.github.burnout293.explorer.system.Storage
 import io.github.burnout293.explorer.tiles.Quick
 import io.github.burnout293.explorer.ui.ClashSheet
@@ -41,6 +45,7 @@ import io.github.burnout293.explorer.ui.Shell
 import io.github.burnout293.explorer.view.InstallSheet
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -359,6 +364,29 @@ class Actions(val activity: MainActivity, val app: ExplorerApp, val shell: Shell
     } catch (_: ActivityNotFoundException) {
         shell.say("Aucune application ne sait faire ça sur ce téléphone")
         false
+    }
+
+    fun openCore() {
+        val page = activity.packageManager.getLaunchIntentForPackage(Hub.CORE) ?: return shell.say("Sindry Core ne s’ouvre pas")
+        launch(page)
+    }
+
+    /* Backup of the settings */
+
+    fun backUp() = activity.newPaper("sindry-explorer-${LocalDate.now()}.json") { uri ->
+        quietly({ (app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()).use { it.write(Backup.write(app.store.config.value).encodeToByteArray()) } }) { shell.say("Sauvegarde enregistrée") }
+    }
+
+    fun bringBack() = activity.oldPaper { uri ->
+        quietly({ (app.contentResolver.openInputStream(uri) ?: throw IOException()).use { it.text(AppLink.MOST) }?.takeIf { Backup.read(it) != null } }) { text ->
+            if (text == null) return@quietly shell.say("Ce fichier n’est pas une sauvegarde de Sindry Explorer")
+            shell.sheet {
+                ConfirmSheet("Remettre ces réglages ?", "Ils remplaceront l’accueil, les raccourcis et les préférences de ce téléphone. Un raccourci vers un dossier absent d’ici ne reviendra pas.", "Remettre") {
+                    shell.closeSheet()
+                    quietly({ app.restore(text) }) { shell.say("Réglages remis") }
+                }
+            }
+        }
     }
 
     fun favourite(place: Place) = app.store.edit { if (place in it.favourites) it.withoutFolder(place) else it.withFolder(place) }.also {

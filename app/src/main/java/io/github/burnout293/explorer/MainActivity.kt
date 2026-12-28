@@ -17,6 +17,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
@@ -143,6 +145,8 @@ class MainActivity : ComponentActivity() {
             app.expireBins()
         }
         allowed.value = now
+        app.updates.askRelay()
+        app.askLook()
         // Files may have changed while another app was in front.
         app.jobs.changed()
     }
@@ -178,6 +182,25 @@ class MainActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         val request = getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Sindry Explorer", null)
         if (request == null) locked.value = false else unlocker.launch(request)
+    }
+
+    /** Where to write a backup, or the one to read. */
+    private var onPaper: (Uri) -> Unit = {}
+    private val writer = registerForActivityResult(CreateDocument("application/json")) { if (it != null) onPaper(it) }
+    private val reader = registerForActivityResult(OpenDocument()) { if (it != null) onPaper(it) }
+
+    fun newPaper(name: String, then: (Uri) -> Unit) = paper(then) { writer.launch(name) }
+
+    // Few apps give a backup its true type.
+    fun oldPaper(then: (Uri) -> Unit) = paper(then) { reader.launch(arrayOf("*/*")) }
+
+    private fun paper(then: (Uri) -> Unit, open: () -> Unit) {
+        onPaper = then
+        try {
+            open()
+        } catch (_: ActivityNotFoundException) {
+            shell.say("Ce téléphone n’a pas de quoi choisir un fichier")
+        }
     }
 
     fun pickPhoto(then: (Uri) -> Unit) {

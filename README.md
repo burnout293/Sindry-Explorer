@@ -20,6 +20,8 @@ dans la même fenêtre. Usage personnel, sans compte ni publicité, et rien n'es
 | **Applis** | installer un APK, un APKS ou un XAPK, voir les permissions avant, extraire l'APK d'une appli |
 | **Nettoyage** | gros fichiers, doublons au contenu identique, dossiers vides ou sans changement depuis longtemps, APK déjà installés |
 | **Tuiles rapides** | Accès PC et envoi par QR, dans le volet d'Android |
+| **Sauvegarde** | accueil, raccourcis et préférences dans un fichier, sans compte ni mot de passe |
+| **Sindry Core** | si elle est installée : mises à jour, sauvegarde et apparence communes aux applis Sindry |
 | **Root** | système en lecture seule par défaut, écriture à activer soi-même |
 
 ## Installer
@@ -146,7 +148,7 @@ majeure précédente. Une version déjà publiée n'est jamais remplacée.
 | `web/` | serveur de l'Accès PC. La page elle-même est dans `assets/web/` |
 | `jobs/` | tâches longues, qui continuent quand on quitte l'appli |
 | `view/` | lecteurs et éditeur |
-| `update/` | mises à jour depuis GitHub, partagé avec les autres applis Sindry |
+| `update/`, `link/` | mises à jour depuis GitHub et lien avec Sindry Core, partagés avec les autres applis Sindry |
 | `tiles/` | tuiles des Réglages rapides. Le nom de ces classes ne change plus |
 | `ui/` | pages, panneaux et style commun aux applis Sindry |
 | `data/`, `system/` | configuration en un seul fichier JSON, stockage, applis, secrets chiffrés |

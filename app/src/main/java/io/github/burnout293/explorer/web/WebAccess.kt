@@ -378,8 +378,9 @@ class WebAccess(private val app: ExplorerApp) : Host {
     override val version: Int get() = app.jobs.version.value
 
     override fun look(out: JsonObjectBuilder) {
-        val style = app.store.config.value.style
-        val look = Look.of(style, app.wallpaper.accent.value, true)
+        val shared = app.shared.value
+        val style = shared?.style ?: app.store.config.value.style
+        val look = Look.of(style, shared?.color ?: app.wallpaper.accent.value, true)
         fun css(c: androidx.compose.ui.graphics.Color) = c.toArgb().let { "rgba(${it shr 16 and 255},${it shr 8 and 255},${it and 255},${"%.3f".format(java.util.Locale.ROOT, (it ushr 24) / 255f)})" }
         out.put("name", Settings.Global.getString(app.contentResolver, "device_name")?.ifBlank { null } ?: Build.MODEL)
         out.put("style", if (style == LookStyle.GLASS) "GLASS" else "PLAIN")

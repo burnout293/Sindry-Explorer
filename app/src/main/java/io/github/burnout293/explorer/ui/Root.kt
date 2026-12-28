@@ -64,15 +64,18 @@ import kotlinx.coroutines.delay
 @Composable
 fun Root(activity: MainActivity, app: ExplorerApp) {
     val config by app.store.config.collectAsState()
-    val accent by app.wallpaper.accent.collectAsState()
+    val wallpaper by app.wallpaper.accent.collectAsState()
+    val shared by app.shared.collectAsState()
+    val style = shared?.style ?: config.style
+    val accent = shared?.color ?: wallpaper
     val canBlur by activity.canBlur.collectAsState()
     val allowed by activity.allowed.collectAsState()
     val locked by activity.locked.collectAsState()
     val shell = activity.shell
     val actions = remember { Actions(activity, app, shell) }
-    val look = remember(config.style, accent, canBlur) { Look.of(config.style, accent, canBlur) }
+    val look = remember(style, accent, canBlur) { Look.of(style, accent, canBlur) }
 
-    LaunchedEffect(config.style, canBlur) { activity.blur(config.style == LookStyle.GLASS && canBlur) }
+    LaunchedEffect(style, canBlur) { activity.blur(style == LookStyle.GLASS && canBlur) }
     val wish by activity.wish.collectAsState()
     LaunchedEffect(wish, locked, allowed, shell.page) {
         val asked = wish
@@ -92,7 +95,7 @@ fun Root(activity: MainActivity, app: ExplorerApp) {
             BoxWithConstraints(Modifier.fillMaxSize().background(look.veil).background(look.page)) {
                 val height = maxHeight
                 // Long lists need a darker veil over the wallpaper to stay readable.
-                if (config.style == LookStyle.GLASS && canBlur && shell.frame.shown.any { it.page != Page.Home }) Box(Modifier.fillMaxSize().background(Color(0xFF080B14).copy(alpha = .41f)))
+                if (style == LookStyle.GLASS && canBlur && shell.frame.shown.any { it.page != Page.Home }) Box(Modifier.fillMaxSize().background(Color(0xFF080B14).copy(alpha = .41f)))
                 when {
                     locked -> Gate("Explorer est verrouillé", "Ton empreinte ou ton code ouvre tes fichiers.", "Déverrouiller", R.drawable.g_lock, activity::unlock)
                     !allowed -> Gate(

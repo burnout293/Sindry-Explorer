@@ -52,6 +52,12 @@ fun UpdatesPage() {
     val news by produceState(emptyList<String>()) { value = withContext(Dispatchers.IO) { actions.app.news() } }
 
     SimplePage("Mises à jour", find = true) {
+        if (now.relayed) {
+            Text("Sindry Core s’occupe des mises à jour.", Modifier.padding(vertical = 10.dp), style = Type.body)
+            PillButton("Ouvrir Sindry Core", onClick = actions::openCore)
+            Hint("Ton choix pour Sindry Explorer, « ${now.mode.label} », est gardé. Il reprendra si Sindry Core n’est plus là.")
+            return@SimplePage News(news)
+        }
         Column(Modifier.selectableGroup()) {
             UpdateMode.entries.forEach { mode ->
                 RadioLine(mode.label, what(mode), mode == now.mode) {
@@ -89,11 +95,15 @@ fun UpdatesPage() {
             PillButton("Vérifier maintenant", glyph = R.drawable.g_refresh_cw, onClick = updates::checkNow)
         }
         Hint("Les nouvelles versions viennent de la page de Sindry Explorer sur GitHub. Elles doivent être signées par le même auteur que celle-ci.")
-        if (news.isNotEmpty()) {
-            Heading("Nouveautés de cette version")
-            Facts(news)
-        }
+        News(news)
     }
+}
+
+@Composable
+private fun News(news: List<String>) {
+    if (news.isEmpty()) return
+    Heading("Nouveautés de cette version")
+    Facts(news)
 }
 
 private fun what(mode: UpdateMode) = when (mode) {

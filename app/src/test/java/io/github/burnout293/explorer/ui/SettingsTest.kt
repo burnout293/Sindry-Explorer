@@ -2,7 +2,9 @@ package io.github.burnout293.explorer.ui
 
 import io.github.burnout293.explorer.BuildConfig
 import io.github.burnout293.explorer.data.Config
+import io.github.burnout293.explorer.data.LookStyle
 import io.github.burnout293.explorer.data.PcConfig
+import io.github.burnout293.explorer.data.SharedLook
 import io.github.burnout293.explorer.data.ViewAs
 import io.github.burnout293.explorer.update.Release
 import io.github.burnout293.explorer.update.UpdateMode
@@ -15,6 +17,7 @@ import org.junit.Test
 
 class SettingsTest {
     private val config = Config()
+    private fun seek(asked: String, config: Config) = seek(asked, Now(config))
     private fun first(asked: String, config: Config = this.config) = seek(asked, config).firstOrNull()?.let { "${it.rubric} ${it.what}" }
 
     @Test fun words_are_found_without_accents_capitals_nor_hyphens() {
@@ -53,7 +56,7 @@ class SettingsTest {
 
     @Test fun lines_tell_the_present_state() {
         val quiet = UpdateState(UpdateMode.TELL)
-        fun state(rubric: Rubric, config: Config, on: Boolean = false, updates: UpdateState = quiet) = rubric.state(config, on, updates)
+        fun state(rubric: Rubric, config: Config, on: Boolean = false, updates: UpdateState = quiet) = rubric.state(Now(config, on, updates))
         assertEquals("Liste, corbeille 30 jours", state(Rubric.FOLDERS, config))
         assertEquals("Colonnes, corbeille jamais vidée", state(Rubric.FOLDERS, config.copy(view = ViewAs.COLUMNS, binDays = 0)))
         assertEquals("Éteint", state(Rubric.PC, config))
@@ -61,6 +64,16 @@ class SettingsTest {
         assertEquals("Verrouillé, root en lecture", state(Rubric.SAFETY, config.copy(lock = true, root = true)))
         assertEquals(listOf("Aucune ajoutée", "1 ajoutée sur 2", "2 ajoutées sur 2"), listOf(emptySet(), setOf("PC"), setOf("PC", "SEND", "OLD")).map { state(Rubric.TILES, config.copy(tiles = it)) })
         assertEquals("La version 9.0.0 est disponible", state(Rubric.UPDATES, config, updates = quiet.copy(found = Release("9.0.0", "", "", 1, null))))
+    }
+
+    @Test fun with_core_the_lines_say_so_and_its_choices_are_not_found_here() {
+        val now = Now(config, updates = UpdateState(relayed = true), look = SharedLook(LookStyle.INK, null))
+        assertEquals("Choisie dans Sindry Core", Rubric.LOOK.state(now))
+        assertEquals("Par Sindry Core, version ${BuildConfig.VERSION_NAME}", Rubric.UPDATES.state(now))
+        assertTrue(seek("encre", now).isEmpty())
+        assertTrue(seek("vérifier maintenant", now).isEmpty())
+        assertEquals(listOf("Apparence"), seek("theme", now).map { it.what })
+        assertFalse("nothing speaks of it without Core", seek("core", Now(config)).any())
     }
 
     @Test fun back_goes_from_a_found_setting_to_the_list() {

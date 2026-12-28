@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,12 @@ fun TextView(place: Place, entry: Entry) {
             } else false
         }
         onDispose { shell.stay = null }
+    }
+    val dirty by remember(state) { derivedStateOf { changed() } }
+    DisposableEffect(dirty) {
+        val draft = Any()
+        if (dirty) actions.app.drafts += draft
+        onDispose { actions.app.drafts -= draft }
     }
     fun save() {
         val now = state.text.toString()

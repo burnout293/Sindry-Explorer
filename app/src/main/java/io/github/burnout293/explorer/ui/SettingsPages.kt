@@ -46,22 +46,31 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.burnout293.explorer.BuildConfig
 import io.github.burnout293.explorer.R
+import io.github.burnout293.explorer.data.Backup
 import io.github.burnout293.explorer.data.HomeStyle
 import io.github.burnout293.explorer.data.LookStyle
 import io.github.burnout293.explorer.data.ViewAs
 import io.github.burnout293.explorer.files.RootDrive
+import io.github.burnout293.explorer.link.Hub
 import io.github.burnout293.explorer.system.Drives
+import io.github.burnout293.explorer.update.UpdateMode
 
 private const val SEEK = "Chercher un réglage"
+
+@Composable
+private fun now(): Now {
+    val app = LocalActions.current.app
+    val web by app.web.state.collectAsState()
+    val updates by app.updates.state.collectAsState()
+    val look by app.shared.collectAsState()
+    return Now(LocalConfig.current, web.full, updates, look)
+}
 
 /** The list of the settings, each with its present state. */
 @Composable
 fun SettingsPage() {
-    val actions = LocalActions.current
-    val shell = actions.shell
-    val config = LocalConfig.current
-    val updates by actions.app.updates.state.collectAsState()
-    val web by actions.app.web.state.collectAsState()
+    val shell = LocalActions.current.shell
+    val now = now()
     SimplePage("Réglages") {
         Row(
             Modifier.fillMaxWidth().padding(bottom = 8.dp).heightIn(min = 48.dp).clip(CircleShape).background(LocalLook.current.card).clickable(role = Role.Button) { shell.go(Page.Seek) }.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -74,7 +83,7 @@ fun SettingsPage() {
             if (common) Heading("L’appli")
             rubrics.forEachIndexed { i, rubric ->
                 if (i > 0) Rule()
-                SettingLine(rubric.glyph, rubric.title, rubric.state(config, web.full, updates)) { shell.go(rubric.page) }
+                SettingLine(rubric.glyph, rubric.title, rubric.state(now)) { shell.go(rubric.page) }
             }
         }
     }
@@ -96,11 +105,11 @@ private fun SettingLine(@DrawableRes glyph: Int, title: String, detail: String, 
 @Composable
 fun SeekPage() {
     val shell = LocalActions.current.shell
-    val config = LocalConfig.current
+    val now = now()
     var asked by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (asked.isEmpty()) focus.requestFocus() }
-    val hits = remember(asked, config) { seek(asked, config) }
+    val hits = seek(asked, now)
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar(SEEK, { shell.back() })
         Column(Modifier.padding(horizontal = 18.dp)) {
@@ -156,6 +165,7 @@ fun GroupPage(rubric: Rubric) = SimplePage(rubric.title, find = true) {
         Rubric.PC -> Pc()
         Rubric.SAFETY -> Safety()
         Rubric.LOOK -> Looks()
+        Rubric.BACKUP -> Copies()
         Rubric.ABOUT -> About()
         // They have their own page.
         Rubric.TILES, Rubric.UPDATES -> Unit
@@ -197,7 +207,7 @@ private fun Folders() {
     SwitchLine("Fichiers cachés", config.hidden) { v -> store.edit { it.copy(hidden = v) } }
     Heading("Corbeille")
     Hint("Ce qui attend depuis plus longtemps est effacé à l’ouverture d’Explorer.")
-    Choices(listOf(7 to "7 jours", 30 to "30 jours", 0 to "Jamais vidée"), config.binDays) { v -> store.edit { it.copy(binDays = v) } }
+    Choices(Backup.BIN_DAYS.zip(listOf("7 jours", "30 jours", "Jamais vidée")), config.binDays) { v -> store.edit { it.copy(binDays = v) } }
 }
 
 @Composable
@@ -250,6 +260,12 @@ private fun Looks() {
     val config = LocalConfig.current
     val wallpaper by actions.app.wallpaper.accent.collectAsState()
     val canBlur by actions.activity.canBlur.collectAsState()
+    val shared by actions.app.shared.collectAsState()
+    shared?.let {
+        Text("Sindry Core choisit l’apparence de tes applis : ${it.style.label}.", Modifier.padding(vertical = 10.dp), style = Type.body)
+        PillButton("Ouvrir Sindry Core", onClick = actions::openCore)
+        return Hint("Ton choix pour Sindry Explorer, ${config.style.label}, est gardé. Il reviendra si tu arrêtes l’apparence commune.")
+    }
     Previews(LookStyle.entries.map { it to it.label }, config.style, 200f, { home(Look.of(it, wallpaper, canBlur), wallpaper, config.home, config.gauge) }) { v -> actions.app.store.edit { it.copy(style = v) } }
     Hint(
         when (config.style) {
@@ -262,8 +278,24 @@ private fun Looks() {
 }
 
 @Composable
+private fun Copies() {
+    val actions = LocalActions.current
+    Text("Tes réglages dans un fichier, pour les retrouver ici ou sur un autre téléphone.", Modifier.padding(bottom = 12.dp), style = Type.body)
+    Flow {
+        PillButton("Enregistrer une sauvegarde", glyph = R.drawable.g_download, onClick = actions::backUp)
+        PillButton("Remettre une sauvegarde", glyph = R.drawable.g_upload, onClick = actions::bringBack)
+    }
+    Heading("Dans le fichier")
+    Facts(listOf("L’accueil : ordre, outils visibles, icônes et raccourcis.", "Les préférences : apparence, affichage des dossiers, corbeille.", "Pour l’Accès PC : le fond de la page et la durée d’allumage."))
+    Heading("Pas dans le fichier")
+    Hint("Tes serveurs, tes comptes cloud, tes mots de passe, tes Wi-Fi et ta photo de fond : à remettre à la main. Le verrou, le root et la sécurité de l’Accès PC restent comme ils sont sur le téléphone. Tes fichiers ne sont pas copiés non plus.")
+}
+
+@Composable
 private fun ColumnScope.About() {
     val actions = LocalActions.current
+    val updates by actions.app.updates.state.collectAsState()
+    val core = remember { actions.activity.packageManager.getLaunchIntentForPackage(Hub.CORE) != null }
     Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         // The shape and the margin that a launcher gives to the icon.
         Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)), Alignment.Center) {
@@ -275,10 +307,12 @@ private fun ColumnScope.About() {
         }
     }
     Facts(
-        listOf(
+        listOfNotNull(
             "Aucun compte, aucune publicité, aucune statistique.",
             "Tes fichiers ne vont que là où tu les envoies : ton PC, un autre téléphone, ou les services que tu ajoutes.",
-            "Pour les nouvelles versions, Explorer interroge GitHub une fois par jour. « Ne rien faire », dans Mises à jour, l’arrête.",
+            if (updates.relayed) null else if (updates.mode == UpdateMode.OFF) "Explorer n’interroge GitHub que si tu touches « Vérifier maintenant »."
+            else "Pour les nouvelles versions, Explorer interroge GitHub une fois par jour. « Ne rien faire », dans Mises à jour, l’arrête.",
+            if (core) "Sindry Core peut lire et remettre tes réglages, sans tes comptes ni tes mots de passe." else null,
         ),
     )
     Column(Modifier.padding(top = 10.dp)) {
